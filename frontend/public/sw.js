@@ -60,7 +60,11 @@ const MATCH = { ignoreVary: true };
 
 const isHtml = (res) => (res.headers.get('content-type') || '').includes('text/html');
 
+/** API calls are always live: never answered from or stored in a cache. */
+const isApi = (url) => url.pathname === '/api' || url.pathname.startsWith('/api/');
+
 async function putRuntime(request, response) {
+  if (isApi(new URL(request.url))) return response;
   if (response && response.ok && response.type === 'basic') {
     const cache = await caches.open(RUNTIME);
     await cache.put(request, response.clone());
@@ -110,7 +114,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  if (url.origin !== self.location.origin || isApi(url)) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(navigate(event));
