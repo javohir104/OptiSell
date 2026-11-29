@@ -117,6 +117,14 @@ const envSchema = z.object({
   // Local hour (APP_TIMEZONE) when the daily report is sent.
   DAILY_REPORT_HOUR: z.coerce.number().int().min(0).max(23).default(21),
 
+  // --- Monitoring: Sentry & Uptime ---
+  SENTRY_DSN: z.string().trim().default(''),
+  SENTRY_ENVIRONMENT: z.string().trim().default(''),
+  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.1),
+  UPTIME_CHECK_INTERVAL_MINUTES: z.coerce.number().min(1).max(60).default(5),
+  UPTIME_ALERT_WEBHOOK_URL: z.string().trim().default(''),
+  ADMIN_TELEGRAM_CHAT_ID: z.string().trim().default(''),
+
   // --- Email (SMTP, src/services/mailer.service.js). SMTP_HOST empty = email off. ---
   SMTP_HOST: z.string().trim().default(''),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),

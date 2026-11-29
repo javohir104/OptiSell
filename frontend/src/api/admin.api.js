@@ -15,11 +15,20 @@ export const adminApi = {
   users: (params) => get('/admin/users', params),
   user: (id) => get(`/admin/users/${id}`).then((d) => d.data),
   setTestAccount: (id, isTest) => api.patch(`/admin/users/${id}`, { is_test_account: isTest }).then((r) => r.data.data),
+  setBlocked: (id, isActive, blockReason) =>
+    api.patch(`/admin/users/${id}`, { is_active: isActive, ...(blockReason !== undefined ? { block_reason: blockReason } : {}) }).then((r) => r.data.data),
+  updatePlan: (id, payload) => api.post(`/admin/users/${id}/plan`, payload).then((r) => r.data.data),
   payments: (params) => get('/admin/payments', params),
   auditLog: (params) => get('/admin/audit-log', params),
   resetLink: (id) => api.post(`/admin/users/${id}/reset-link`).then((r) => r.data.data),
+  monitoring: () => get('/admin/monitoring').then((d) => d.data),
+  runMonitoringCheck: () => api.post('/admin/monitoring/check').then((r) => r.data.data),
   backups: () => get('/admin/backups').then((d) => d.data),
   createBackup: () => api.post('/admin/backups').then((r) => r.data.data),
+  verifyBackupFolder: (name) => api.post(`/admin/backups/${encodeURIComponent(name)}/verify`).then((r) => r.data.data),
+  restoreBackupFolder: (name) => api.post(`/admin/backups/${encodeURIComponent(name)}/restore`).then((r) => r.data.data),
+  verifyBackupPayload: (payload) => api.post('/admin/backups/verify', payload, { timeout: 120000 }).then((r) => r.data.data),
+  restoreBackupPayload: (payload) => api.post('/admin/backups/restore', payload, { timeout: 120000 }).then((r) => r.data.data),
   /** Whole database as a JSON file download. */
   downloadBackup: async () => {
     const res = await api.get('/admin/backups/download', { responseType: 'blob', timeout: 120000 });

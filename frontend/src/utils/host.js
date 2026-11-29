@@ -55,3 +55,6 @@ export function siteUrl(kind, path = '/') {
   const sub = kind === SITE.LANDING ? '' : `${kind}.`;
   return `https://${sub}${ROOT_DOMAIN}${path.startsWith('/') ? path : `/${path}`}`;
 }
+
+/** True on admin.optisell.uz (or ?site=admin in dev): the superadmin panel host. */
+export const isAdminHost = () => currentSite().kind === SITE.ADMIN;

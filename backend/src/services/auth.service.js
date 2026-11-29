@@ -76,10 +76,14 @@ export async function login({ email, password }) {
  * (Checked again on every request by requireAuth.)
  */
 export function assertCanSignIn(row) {
-  if (row.is_active === false) throw new AppError(403, 'ACCOUNT_DISABLED', 'This account has been disabled by the shop owner');
+  if (row.is_active === false) {
+    throw new AppError(403, 'ACCOUNT_DISABLED', row.blocked_reason ? `Account disabled: ${row.blocked_reason}` : 'This account has been disabled');
+  }
   if (isStaff(row)) {
     const owner = ownerOf(row);
-    if (!owner) throw new AppError(403, 'ACCOUNT_DISABLED', 'This account has been disabled');
+    if (!owner || owner.is_active === false) {
+      throw new AppError(403, 'ACCOUNT_DISABLED', 'This shop account has been disabled');
+    }
     if (!hasFeature(owner, 'staff')) {
       throw new AppError(403, 'STAFF_PLAN_EXPIRED', "The shop's plan no longer includes seller accounts. Ask the owner to renew Max.");
     }

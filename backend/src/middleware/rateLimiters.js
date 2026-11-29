@@ -16,8 +16,12 @@ const common = {
   handler: limitExceeded,
 };
 
-/** General limit for all /api routes. */
-export const apiLimiter = rateLimit({ ...common, limit: env.RATE_LIMIT_MAX });
+/** General limit for all /api routes (health checks exempt so uptime monitors never get 429). */
+export const apiLimiter = rateLimit({
+  ...common,
+  limit: env.RATE_LIMIT_MAX,
+  skip: (req) => req.path === '/health',
+});
 
 /** Login: only failed attempts count, to slow down password guessing. */
 export const loginLimiter = rateLimit({
