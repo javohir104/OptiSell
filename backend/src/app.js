@@ -8,6 +8,7 @@ import { apiLimiter } from './middleware/rateLimiters.js';
 import { notFound } from './middleware/notFound.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { durableWrites } from './middleware/durableWrites.js';
+import { isAllowedOrigin } from './utils/cors.js';
 
 export function createApp() {
   const app = express();
