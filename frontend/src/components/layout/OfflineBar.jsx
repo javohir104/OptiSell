@@ -22,10 +22,18 @@ export default function OfflineBar() {
   const [paused, setPaused] = useState(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const pendingRef = useRef(0);
+  // Latest translator and user for async callbacks: changing the language must not restart the
+  // listeners / timer (or trigger an extra sync), and a late answer must not show another user's counts.
+  const tRef = useRef(t);
+  tRef.current = t;
+  const userIdRef = useRef(user?.id);
+  userIdRef.current = user?.id;
 
   const refresh = useCallback(async () => {
+    const uid = user?.id;
     try {
-      const c = await queueCounts(user?.id);
+      const c = await queueCounts(uid);
+      if (userIdRef.current !== uid) return;
       pendingRef.current = c.pending;
       setCounts(c);
     } catch { /* storage not readable right now */ }
@@ -39,6 +47,8 @@ export default function OfflineBar() {
     } catch {
       return; // storage error: everything stays where it is, next run tries again
     }
+    if (userIdRef.current !== user.id) return; // signed out / switched meanwhile
+    const t = tRef.current;
     setPaused(res.paused === 'auth' ? 'auth' : null);
     if (res.sent) toast.success(t('sales.offlineSent', { n: res.sent }));
     if (res.failed?.length) {
@@ -50,7 +60,7 @@ export default function OfflineBar() {
       ), { duration: 10000 });
     }
     refresh();
-  }, [user?.id, t, refresh]);
+  }, [user?.id, refresh]);
 
   useEffect(() => {
     refresh();

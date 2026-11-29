@@ -243,6 +243,7 @@ export const EXTRA = {
   'offq.fix': ['Lower quantities', 'Уменьшить количество', 'Miqdorni kamaytirish'],
   'offq.fixHint': ['You can only lower quantities or set 0 to remove a product.', 'Можно только уменьшить количество или поставить 0, чтобы убрать товар.', "Faqat miqdorni kamaytirish yoki mahsulotni olib tashlash uchun 0 qo'yish mumkin."],
   'offq.available': ['available {n}', 'доступно {n}', 'mavjud {n}'],
+  'offq.enterQty': ['Enter a quantity for every product (0 removes it).', 'Укажите количество для каждого товара (0 — убрать).', "Har bir mahsulot uchun miqdor kiriting (0 — olib tashlash)."],
   'offq.newQty': ['new quantity', 'новое количество', 'yangi miqdor'],
   'offq.saveAndSend': ['Save and send', 'Сохранить и отправить', 'Saqlash va yuborish'],
   'offq.useServerTime': ['Send with the current time', 'Отправить с текущим временем', 'Hozirgi vaqt bilan yuborish'],

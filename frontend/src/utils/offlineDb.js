@@ -45,7 +45,14 @@ function idbAdapter(db) {
   const tx = (mode, fn) => new Promise((resolve, reject) => {
     const t = db.transaction(STORE, mode);
     let out;
-    Promise.resolve(fn(t.objectStore(STORE))).then((v) => { out = v; }, reject);
+    // Any error inside fn aborts the whole transaction: all or nothing (an exception in a promise
+    // callback would not abort it on its own).
+    const fail = (e) => { try { t.abort(); } catch { /* already finished */ } reject(e); };
+    try {
+      Promise.resolve(fn(t.objectStore(STORE))).then((v) => { out = v; }, fail);
+    } catch (e) {
+      fail(e);
+    }
     t.oncomplete = () => resolve(out); // resolve only once the write is committed
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error || new Error('transaction aborted'));
@@ -131,8 +138,16 @@ async function migrate(store) {
     return;
   }
   const recs = legacy.filter((x) => x && typeof x.key === 'string' && x.body).map(fromLegacy);
-  await store.addMissing(recs); // committed before the old copy is removed
-  if (recs.length === legacy.length) localStorage.removeItem(LEGACY_KEY);
+  await store.addMissing(recs); // committed before the old copy is touched
+  // Remove ONLY what was copied, from the list as it is NOW: a tab still running the old app
+  // version may have added a sale meanwhile; that one stays and is copied on the next start.
+  const copied = new Set(recs.map((r) => r.key));
+  let current;
+  try { current = JSON.parse(localStorage.getItem(LEGACY_KEY)); } catch { return; }
+  if (!Array.isArray(current)) return;
+  const rest = current.filter((x) => !(x && copied.has(x.key)));
+  if (rest.length) localStorage.setItem(LEGACY_KEY, JSON.stringify(rest));
+  else localStorage.removeItem(LEGACY_KEY);
 }
 
 /* ------------------------------------------------------------------ entry point */

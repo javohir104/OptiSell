@@ -36,6 +36,7 @@ export async function startBackend() {
    *   'down'            drop the connection without forwarding (server unreachable)
    *   '502' | '503' | '504' | '500' | '429' | '401' answer that status without forwarding
    *   'gateway-timeout-after-save'  forward, backend saves, client gets 504
+   *   'slow'            forward, backend saves, answer delayed by proxy.delayMs (client timeout)
    */
   const proxy = { mode: 'pass', postSalesSeen: 0 };
   const proxyServer = await listen(http.createServer((req, res) => {
@@ -51,6 +52,10 @@ export async function startBackend() {
     }
     const upstream = http.request(backendUrl + req.url, { method: req.method, headers: req.headers }, (up) => {
       if (mode === 'lose-response') { up.resume(); up.on('end', () => req.socket.destroy()); return; }
+      if (mode === 'slow') { // backend saves at once, the answer arrives after proxy.delayMs
+        setTimeout(() => { if (!res.destroyed) { res.writeHead(up.statusCode, up.headers); up.pipe(res); } }, proxy.delayMs || 1500);
+        return;
+      }
       if (mode === 'gateway-timeout-after-save') {
         up.resume();
         up.on('end', () => { res.writeHead(504, { 'content-type': 'text/plain' }); res.end('Gateway Timeout'); });

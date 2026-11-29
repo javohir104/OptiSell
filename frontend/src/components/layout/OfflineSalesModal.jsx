@@ -32,9 +32,10 @@ function StockFix({ rec, onDone }) {
   const [busy, setBusy] = useState(false);
 
   const save = async () => {
+    if (Object.values(qty).some((v) => String(v).trim() === '')) { toast.error(t('offq.enterQty')); return; }
     setBusy(true);
     try {
-      await reduceSale(rec.userId, rec.key, Object.fromEntries(Object.entries(qty).map(([id, v]) => [id, Number(v) || 0])));
+      await reduceSale(rec.userId, rec.key, qty);
       onDone();
     } catch (err) {
       toast.error(err.message);
@@ -48,7 +49,7 @@ function StockFix({ rec, onDone }) {
       <p className="text-xs text-zinc-500">{t('offq.fixHint')}</p>
       {rec.body.items.map((it) => (
         <label key={it.product_id} className="flex items-center gap-2 text-sm">
-          <span className="min-w-0 flex-1 truncate">{lineName(rec, it.product_id)}</span>
+          <span className="min-w-0 flex-1 truncate" title={lineName(rec, it.product_id)}>{lineName(rec, it.product_id)}</span>
           {available[it.product_id] !== undefined && (
             <span className="text-xs text-zinc-500">{t('offq.available', { n: available[it.product_id] })}</span>
           )}
@@ -86,9 +87,10 @@ function SaleCard({ rec, onChanged }) {
     <li className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-800">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
-            {rec.lines?.length ? rec.lines.map((l) => `${l.name} × ${l.quantity}`).join(', ') : rec.label || t('offq.sale')}
-          </p>
+          {(() => {
+            const title = rec.lines?.length ? rec.lines.map((l) => `${l.name} × ${l.quantity}`).join(', ') : rec.label || t('offq.sale');
+            return <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100" title={title}>{title}</p>;
+          })()}
           <p className="text-xs text-zinc-500">
             {t('offq.soldAt')}: {rec.soldAt ? formatDateTime(rec.soldAt) : '—'}
             {rec.total != null && <> · <span className="num">{formatMoney(rec.total)}</span></>}
