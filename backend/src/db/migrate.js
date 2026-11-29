@@ -32,12 +32,31 @@ export function migrationFiles(dir = MIGRATIONS_DIR) {
 }
 
 /**
+ * The first version of the project (backend/src/database/migrator.js) created its own
+ * schema_migrations table (version TEXT, checksum, no `name`). Databases set up back then still
+ * have it, and `CREATE TABLE IF NOT EXISTS` keeps it, so reading `name` fails. Rename it out of
+ * the way (nothing is deleted) and let this runner create its own table.
+ */
+async function moveAsideLegacyMigrationsTable(client, log) {
+  const { rows } = await client.query(
+    `SELECT column_name FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = 'schema_migrations'`,
+  );
+  if (!rows.length || rows.some((r) => r.column_name === 'name')) return;
+  const { rows: taken } = await client.query(`SELECT to_regclass('schema_migrations_legacy') AS t`);
+  const target = taken[0].t ? `schema_migrations_legacy_${Date.now()}` : 'schema_migrations_legacy';
+  await client.query(`ALTER TABLE schema_migrations RENAME TO ${target}`);
+  log(`Old schema_migrations table (from the first migrator) renamed to ${target}.`);
+}
+
+/**
  * Apply every migration that has not run yet. Returns the names of the ones applied now.
  * `client` is a connected pg client (not a pool) so the advisory lock stays on one session.
  */
 export async function migrate(client, { dir = MIGRATIONS_DIR, log = console.log } = {}) {
   await client.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
   try {
+    await moveAsideLegacyMigrationsTable(client, log);
     await client.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
       version    INTEGER PRIMARY KEY,
       name       TEXT NOT NULL,
