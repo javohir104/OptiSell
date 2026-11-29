@@ -11,8 +11,9 @@ import { getErrorMessage } from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../i18n';
 import { hasFeature } from '../../utils/plans';
-import { cacheProducts, cachedProducts, isNetworkError, newKey } from '../../utils/offline';
+import { cacheProducts, cachedProducts, isAmbiguous, isNetworkError, newKey } from '../../utils/offline';
 import { clearAttempt, loadAttempt, saveAttempt } from '../../utils/saleAttempt';
+import { decideRecovery, findCustomerMatches, makePendingCustomer } from '../../utils/customerRecovery';
 import { currencyLabel, formatMoney, toDayKey } from '../../utils/format';
 import { haptic } from '../../telegram';
 import { cn } from '../../utils/cn';
@@ -64,21 +65,27 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
   const [unfinished, setUnfinished] = useState(null);
   const [notStored, setNotStored] = useState(false);
   const memoryAttemptRef = useRef(null); // used only when the device storage is unavailable
+  // New customer whose create request got no definite answer: looked up before creating again.
+  const pendingCustomerRef = useRef(null);
+  const [customerChoice, setCustomerChoice] = useState(null); // { reason: 'phone' | 'multiple', candidates }
 
   useEffect(() => {
     if (!open) return;
-    setQuery(''); setErr(''); setNewCustomer(null);
+    setQuery(''); setErr(''); setNewCustomer(null); setCustomerChoice(null);
     const memory = memoryAttemptRef.current?.userId === user?.id ? memoryAttemptRef.current : null;
     const saved = loadAttempt(user?.id) || memory;
     if (saved) {
       setCart(saved.cart);
       setForm({ ...EMPTY, ...saved.form });
       attemptRef.current = saved.key;
+      pendingCustomerRef.current = saved.pendingCustomer || null;
+      if (saved.pendingCustomer) setNewCustomer({ name: saved.pendingCustomer.name, phone: saved.pendingCustomer.phone });
       setUnfinished(saved);
       setNotStored(saved === memory);
     } else {
       setCart([]); setForm(EMPTY);
       attemptRef.current = newKey();
+      pendingCustomerRef.current = null;
       setUnfinished(null);
       setNotStored(false);
     }
@@ -91,8 +98,86 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
     clearAttempt(user?.id);
     memoryAttemptRef.current = null;
     attemptRef.current = newKey();
-    setUnfinished(null); setNotStored(false);
+    pendingCustomerRef.current = null;
+    setUnfinished(null); setNotStored(false); setCustomerChoice(null);
     setCart([]); setForm(EMPTY); setNewCustomer(null); setErr(''); setQuery('');
+  };
+
+  /** Reload the shop's customers (the dropdown list is from when the cart was opened). */
+  const refreshCustomers = async () => {
+    const r = await customersApi.list();
+    setCustomers(r.items);
+    return r.items;
+  };
+
+  /** Use an existing customer for this sale (found again, or confirmed by the cashier). */
+  const adoptCustomer = (c) => {
+    setCustomers((list) => (list.some((x) => x.id === c.id) ? list : [...list, c]));
+    setForm((f) => ({ ...f, customerId: c.id }));
+    setNewCustomer(null);
+    pendingCustomerRef.current = null;
+    setCustomerChoice(null);
+    return c.id;
+  };
+
+  /** Cashier picked one of the candidates. Nothing is sent until they press Sell / Try again. */
+  const chooseCustomer = (c) => {
+    adoptCustomer(c);
+    setErr('');
+    if (unfinished) {
+      try {
+        saveAttempt(user?.id, { key: attemptRef.current, cart, form: { ...form, customerId: c.id }, pendingCustomer: null });
+      } catch { /* the in-memory state is still correct */ }
+    }
+  };
+
+  /**
+   * The customer id for the "new customer" form, never creating a duplicate. Resolves null when
+   * the cashier has to choose first (customerChoice is shown). Throws with `ambiguous` set when the
+   * outcome is unknown (the earlier draft stays pending and is looked up next time).
+   */
+  const resolveNewCustomer = async () => {
+    const draft = { name: newCustomer.name.trim(), phone: String(newCustomer.phone ?? '').trim() };
+    const pending = pendingCustomerRef.current;
+    if (pending) {
+      // An earlier create got no answer: look for it before creating again.
+      let list;
+      try {
+        list = await refreshCustomers();
+      } catch (e) {
+        e.ambiguous = true; // still unknown: never create blindly
+        e.customerStage = true;
+        throw e;
+      }
+      const decision = decideRecovery(list, pending);
+      if (decision.action === 'reuse') return adoptCustomer(decision.customer);
+      if (decision.action === 'choose') {
+        setCustomerChoice({ reason: pending.phone ? 'phone' : 'multiple', candidates: decision.candidates });
+        return null;
+      }
+      // 'create': the earlier request was not saved; create it now (once).
+    }
+    pendingCustomerRef.current = makePendingCustomer(draft, customers); // recorded BEFORE the request
+    try {
+      return adoptCustomer(await customersApi.create(draft));
+    } catch (e) {
+      if (isAmbiguous(e)) {
+        refreshCustomers().catch(() => {});
+        e.ambiguous = true;
+        e.customerStage = true;
+        throw e;
+      }
+      pendingCustomerRef.current = null; // definite answer: nothing was created by this request
+      if (e?.response?.status === 409 && e.response.data?.error?.code === 'DUPLICATE_PHONE') {
+        let list = [];
+        try { list = await refreshCustomers(); } catch { /* offer nothing, show the server message */ }
+        const same = findCustomerMatches(list, { ...draft, startedAt: new Date(0).toISOString(), knownIds: null });
+        if (!same.length) throw e;
+        setCustomerChoice({ reason: 'phone', candidates: same });
+        return null;
+      }
+      throw e; // 400 and other refusals: no lookup needed
+    }
   };
 
   // Opened from a product ("sell this"): start with it in the cart.
@@ -180,12 +265,10 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
     const key = attemptRef.current || (attemptRef.current = newKey());
     try {
       if (newCustomer?.name?.trim()) {
-        const c = await customersApi.create(newCustomer);
-        customerId = c.id;
-        setCustomers((list) => [...list, c]);
         // A retry of this sale reuses this customer instead of creating another one.
-        setForm((f) => ({ ...f, customerId: c.id }));
-        setNewCustomer(null);
+        const id = await resolveNewCustomer();
+        if (!id) { setErr(''); return undefined; } // cashier chooses first (nothing sent)
+        customerId = id;
       }
       const { sale, offline, replayedDifferent } = await salesApi.createSale({
         items: cart.map((x) => ({ productId: x.productId, quantity: x.quantity, name: x.name, unitPrice: Number(x.unitPrice) === x.listPrice ? undefined : x.unitPrice })),
@@ -221,13 +304,13 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
       haptic('error');
       if (e2?.ambiguous) {
         // Unknown outcome and not queued: keep this sale and its key until retried / started anew.
-        const attempt = { userId: user?.id, key, cart, form: { ...form, customerId: customerId || '' } };
+        const attempt = { userId: user?.id, key, cart, form: { ...form, customerId: customerId || '' }, pendingCustomer: pendingCustomerRef.current };
         let stored = false;
         try { saveAttempt(user?.id, attempt); stored = true; } catch { /* storage unavailable */ }
         memoryAttemptRef.current = stored ? null : attempt;
         setUnfinished(attempt);
         setNotStored(!stored);
-        setErr(t('cart.unknownResult'));
+        setErr(t(e2.customerStage ? 'cart.customerUnknown' : 'cart.unknownResult'));
       } else {
         setErr(getErrorMessage(e2));
       }
@@ -354,9 +437,24 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
               <div className={cn(debt ? '' : 'sm:col-span-2')}>
                 {newCustomer ? (
                   <div className="grid grid-cols-2 gap-2">
-                    <Input label={t('cust.name')} value={newCustomer.name} onChange={(e) => setNewCustomer((c) => ({ ...c, name: e.target.value }))} autoFocus />
-                    <Input label={t('field.phone')} type="tel" placeholder="+998 90 123 45 67" value={newCustomer.phone} onChange={(e) => setNewCustomer((c) => ({ ...c, phone: e.target.value }))} />
-                    <button type="button" className="col-span-2 text-left text-xs text-zinc-500 hover:underline" onClick={() => setNewCustomer(null)}>{t('common.cancel')}</button>
+                    <Input id="new-customer-name" label={t('cust.name')} value={newCustomer.name} onChange={(e) => setNewCustomer((c) => ({ ...c, name: e.target.value }))} autoFocus />
+                    <Input id="new-customer-phone" label={t('field.phone')} type="tel" placeholder="+998 90 123 45 67" value={newCustomer.phone} onChange={(e) => setNewCustomer((c) => ({ ...c, phone: e.target.value }))} />
+                    {customerChoice && (
+                      <div role="group" aria-labelledby="customer-choice-title" data-testid="customer-choice" className="col-span-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                        <p id="customer-choice-title" className="mb-1.5 font-medium">{t(customerChoice.reason === 'phone' ? 'cust.duplicatePhone' : 'cust.chooseMatch')}</p>
+                        <ul className="space-y-1">
+                          {customerChoice.candidates.map((c) => (
+                            <li key={c.id}>
+                              <button type="button" onClick={() => chooseCustomer(c)}
+                                className="w-full rounded-md border border-amber-300 bg-white px-2 py-1.5 text-left text-zinc-900 hover:border-brand-500 dark:border-amber-500/30 dark:bg-zinc-900 dark:text-zinc-100">
+                                {t('cust.useThis', { name: c.name })}{c.phone ? ` · ${c.phone}` : ''}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    <button type="button" className="col-span-2 text-left text-xs text-zinc-500 hover:underline" onClick={() => { setNewCustomer(null); setCustomerChoice(null); pendingCustomerRef.current = null; }}>{t('common.cancel')}</button>
                   </div>
                 ) : (
                   <Select label={t('cart.customer')} value={form.customerId} onChange={(e) => {
