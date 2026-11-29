@@ -222,6 +222,16 @@ export const EXTRA = {
   'offline.sendNow': ['Send now', 'Отправить', 'Hozir yuborish'],
   'offline.cached': ['Offline: showing the saved product list', 'Офлайн: показан сохранённый список товаров', "Oflayn: saqlangan mahsulotlar ro'yxati"],
 
+  // --- installable app (PWA)
+  'pwa.installTitle': ['Install OptiSell on this device', 'Установите OptiSell на устройство', "OptiSell'ni qurilmaga o'rnating"],
+  'pwa.installDesc': ['Opens from the home screen like an app.', 'Открывается с главного экрана как приложение.', 'Bosh ekrandan ilova kabi ochiladi.'],
+  'pwa.install': ['Install', 'Установить', "O'rnatish"],
+  'pwa.iosStep1': ['Tap Share,', 'Нажмите «Поделиться»,', '«Ulashish» tugmasini bosing,'],
+  'pwa.iosStep2': ['then "Add to Home Screen".', 'затем «На экран „Домой“».', "so'ng «Bosh ekranga qo'shish» (Add to Home Screen)."],
+  'pwa.dismiss': ['Not now', 'Не сейчас', 'Hozir emas'],
+  'pwa.updateReady': ['A new version of OptiSell is ready.', 'Доступна новая версия OptiSell.', "OptiSell'ning yangi versiyasi tayyor."],
+  'pwa.update': ['Update', 'Обновить', 'Yangilash'],
+
   // --- admin backups
   'backup.title': ['Backups', 'Резервные копии', 'Zaxira nusxalar'],
   'backup.desc': ['Made automatically every day (the newest are kept). A damaged data file is restored from them on start.', 'Создаются автоматически каждый день (хранятся последние). Повреждённый файл данных восстанавливается из них при запуске.', "Har kuni avtomatik yaratiladi (oxirgilari saqlanadi). Buzilgan fayl ishga tushganda shulardan tiklanadi."],
