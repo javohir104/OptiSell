@@ -50,6 +50,12 @@ function devOverride() {
 
 export const currentSite = () => devOverride() ?? resolveSite(window.location.hostname);
 
+/** Link to a page of the public site (landing, /oferta...): absolute from app./admin., relative otherwise. */
+export function publicUrl(path) {
+  const kind = currentSite().kind;
+  return kind === SITE.APP || kind === SITE.ADMIN || kind === SITE.SHOP ? siteUrl(SITE.LANDING, path) : path;
+}
+
 /** Absolute URL on another site of the same root domain, e.g. siteUrl('app', '/login'). */
 export function siteUrl(kind, path = '/') {
   const sub = kind === SITE.LANDING ? '' : `${kind}.`;

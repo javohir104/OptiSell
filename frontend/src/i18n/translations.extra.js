@@ -313,6 +313,12 @@ export const EXTRA = {
   'bonus.t.redeem_max': ['Max for points', 'Max за баллы', 'Max ballarga'],
   'bonus.t.admin': ['Bonus from OptiSell', 'Бонус от OptiSell', 'OptiSell bonusi'],
   'field.unitHint': ['kg, l, m can be sold in fractions (0.75)', 'кг, л, м можно продавать дробно (0,75)', "kg, l, m kasr bilan sotiladi (0,75)"],
+  // --- sign-up consent (public offer)
+  'reg.consent1': ['By signing up you accept the', 'Регистрируясь, вы принимаете', "Ro'yxatdan o'tib, siz"],
+  'reg.consentOferta': ['public offer', 'публичную оферту', 'ommaviy oferta'],
+  'reg.consentAnd': [' and the ', ' и ', ' va '],
+  'reg.consentPrivacy': ['privacy policy', 'политику конфиденциальности', 'maxfiylik siyosati'],
+  'reg.consent2': ['.', '.', ' shartlarini qabul qilasiz.'],
   // --- forgot password
   'forgot.link': ['Forgot password?', 'Забыли пароль?', 'Parolni unutdingizmi?'],
   'forgot.title': ['Reset password', 'Сброс пароля', 'Parolni tiklash'],

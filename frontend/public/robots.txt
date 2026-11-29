@@ -1,0 +1,5 @@
+# optisell.uz (landing + legal pages). Subdomains (app., admin., shops) send X-Robots-Tag: noindex (vercel.json).
+User-agent: *
+Allow: /
+
+Sitemap: https://optisell.uz/sitemap.xml

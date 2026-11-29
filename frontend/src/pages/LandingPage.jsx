@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
@@ -14,6 +14,9 @@ import { PLANS } from '../utils/plans';
 import { formatMoney } from '../utils/format';
 import { openLink } from '../telegram';
 import { cn } from '../utils/cn';
+import { setPageSeo } from '../utils/seo';
+import { trackEvent } from '../utils/analytics';
+import { LEGAL_PATHS } from '../legal/paths';
 
 /** Landing texts live here (only this page uses them): uz / ru / en. */
 const TX = {
@@ -28,7 +31,7 @@ const TX = {
     features: [
       [ShoppingCart, 'Tez sotuv', "Savatcha, chegirma, bir nechta mahsulot, chek chiqarish."],
       [Barcode, 'Shtrix-kod', "Kamera yoki USB skaner bilan bir zumda topish."],
-      [HandCoins, 'Nasiya daftari', "Kim qancha qarz, muddati, SMS eslatma."],
+      [HandCoins, 'Nasiya daftari', "Kim qancha qarz, muddati, telefondan SMS eslatma."],
       [Package, 'Ombor', "Kam qolgan tovar ogohlantirishi, kg/litrda sotish."],
       [Truck, 'Yetkazib beruvchilar', "Kirim, tannarx va yetkazib beruvchiga qarz."],
       [ClipboardCheck, 'Inventarizatsiya', "Skaner bilan sanash, kamomadni ko'rish."],
@@ -56,8 +59,12 @@ const TX = {
       ["Telegram'da ishlaydimi?", "Ha, OptiSell Telegram Mini App sifatida ham ochiladi — alohida dastur o'rnatish shart emas."],
       ["Ma'lumotlarim xavfsizmi?", "Har kuni avtomatik zaxira nusxa olinadi, sotuvchilar esa tannarx va foydani ko'rmaydi."],
       ["Kilogrammda sotsa bo'ladimi?", "Ha, kg, litr va metrda kasr miqdor bilan sotish mumkin (masalan 0,75 kg)."],
+      ['Fiskal chek beradimi?', "Yo'q. OptiSell cheki fiskal emas: soliq talab qilgan joyda onlayn-NKM yoki virtual kassa alohida kerak. OptiSell ombor, sotuv va foyda hisobini yuritadi."],
     ],
     cta: "Bugunoq boshlang — birinchi oy Pro tekin", support: "Qo'llab-quvvatlash",
+    seoTitle: "OptiSell — do'kon uchun ombor, sotuv va nasiya dasturi",
+    seoDesc: "Do'kon uchun ombor hisobi, tez sotuv, shtrix-kod, nasiya daftari va foyda tahlili. Telefonda, kompyuterda va Telegram'da ishlaydi. Birinchi oy Pro bepul.",
+    legal: { oferta: 'Ommaviy oferta', privacy: 'Maxfiylik siyosati', terms: 'Foydalanish shartlari' },
   },
   ru: {
     login: 'Войти', start: 'Начать бесплатно', more: 'Возможности',
@@ -70,7 +77,7 @@ const TX = {
     features: [
       [ShoppingCart, 'Быстрая продажа', 'Корзина, скидки, несколько товаров, чек.'],
       [Barcode, 'Штрихкод', 'Камера или USB-сканер — товар за секунду.'],
-      [HandCoins, 'Насия (долги)', 'Кто сколько должен, сроки, напоминания.'],
+      [HandCoins, 'Насия (долги)', 'Кто сколько должен, сроки, SMS-напоминание с телефона.'],
       [Package, 'Склад', 'Оповещения о нехватке, продажа на кг/литры.'],
       [Truck, 'Поставщики', 'Поступления, себестоимость, долги поставщикам.'],
       [ClipboardCheck, 'Инвентаризация', 'Пересчёт сканером, видна недостача.'],
@@ -98,8 +105,12 @@ const TX = {
       ['Работает в Telegram?', 'Да, OptiSell открывается как Telegram Mini App — ничего устанавливать не нужно.'],
       ['Мои данные в безопасности?', 'Каждый день делается резервная копия, а продавцы не видят себестоимость и прибыль.'],
       ['Можно продавать на кг?', 'Да, в кг, литрах и метрах — дробное количество (например 0,75 кг).'],
+      ['Выдаёт фискальный чек?', 'Нет. Чек OptiSell не фискальный: где этого требует налоговая, нужна отдельная онлайн-ККМ или виртуальная касса. OptiSell ведёт учёт склада, продаж и прибыли.'],
     ],
     cta: 'Начните сегодня — первый месяц Pro бесплатно', support: 'Поддержка',
+    seoTitle: 'OptiSell — учёт склада, продаж и долгов для магазина',
+    seoDesc: 'Складской учёт, быстрые продажи, штрихкоды, тетрадь долгов (насия) и анализ прибыли для магазинов Узбекистана. Телефон, компьютер и Telegram. Первый месяц Pro бесплатно.',
+    legal: { oferta: 'Публичная оферта', privacy: 'Политика конфиденциальности', terms: 'Условия использования' },
   },
   en: {
     login: 'Sign in', start: 'Start free', more: 'Features',
@@ -112,7 +123,7 @@ const TX = {
     features: [
       [ShoppingCart, 'Fast checkout', 'Cart, discounts, many items, receipts.'],
       [Barcode, 'Barcodes', 'Camera or USB scanner — found instantly.'],
-      [HandCoins, 'Credit book', 'Who owes what, due dates, reminders.'],
+      [HandCoins, 'Credit book', 'Who owes what, due dates, SMS reminders from your phone.'],
       [Package, 'Inventory', 'Low-stock alerts, sell by kg or litre.'],
       [Truck, 'Suppliers', 'Arrivals, cost prices, what you owe.'],
       [ClipboardCheck, 'Stock-take', 'Count with the scanner, see shortages.'],
@@ -140,8 +151,12 @@ const TX = {
       ['Does it work in Telegram?', 'Yes, OptiSell opens as a Telegram Mini App — nothing to install.'],
       ['Is my data safe?', 'A backup is made every day, and sellers never see cost prices or profit.'],
       ['Can I sell by the kilo?', 'Yes, in kg, litres and metres with fractions (e.g. 0.75 kg).'],
+      ['Does it issue fiscal receipts?', 'No. OptiSell receipts are not fiscal: where the tax rules require it you still need an online or virtual cash register. OptiSell keeps your stock, sales and profit.'],
     ],
     cta: 'Start today — first month of Pro free', support: 'Support',
+    seoTitle: 'OptiSell — stock, sales and credit book for shops',
+    seoDesc: 'Inventory, fast checkout, barcodes, customer credit book and profit analytics for shops in Uzbekistan. Phone, desktop and Telegram. First month of Pro free.',
+    legal: { oferta: 'Public offer', privacy: 'Privacy policy', terms: 'Terms of use' },
   },
 };
 
@@ -197,6 +212,12 @@ export default function LandingPage() {
   const [open, setOpen] = useState(0);
   const tg = (e) => { e.preventDefault(); openLink(SUPPORT.telegramUrl); };
   const f = reduce ? () => ({}) : fade;
+  // Every "start" / "sign in" button: one analytics goal, with where it was pressed.
+  const cta = (place) => () => trackEvent(place === 'login' ? 'login_click' : 'signup_click', { place });
+
+  useEffect(() => {
+    setPageSeo({ title: x.seoTitle, description: x.seoDesc, path: lang === 'ru' ? '/ru' : '/', lang, alternates: { uz: '/', ru: '/ru' } });
+  }, [x, lang]);
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-50">
@@ -209,8 +230,8 @@ export default function LandingPage() {
           <div className="flex-1" />
           <LanguageSwitcher />
           <button type="button" onClick={toggle} className="btn btn-ghost btn-icon" aria-label="Theme">{isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
-          <Link to="/login" className="btn btn-ghost hidden sm:inline-flex">{x.login}</Link>
-          <Link to="/register" className="btn btn-primary">{x.start}</Link>
+          <Link to="/login" onClick={cta('login')} className="btn btn-ghost hidden sm:inline-flex">{x.login}</Link>
+          <Link to="/register" onClick={cta('header')} className="btn btn-primary">{x.start}</Link>
         </div>
       </header>
 
@@ -227,8 +248,8 @@ export default function LandingPage() {
             </motion.h1>
             <motion.p className="mt-5 max-w-xl text-lg text-zinc-600 dark:text-zinc-400" {...f(0.16)}>{x.sub}</motion.p>
             <motion.div className="mt-8 flex flex-wrap gap-3" {...f(0.24)}>
-              <Link to="/register" className="btn btn-primary h-12 px-6 text-base">{x.start} <ArrowRight className="h-4 w-4" /></Link>
-              <Link to="/login" className="btn btn-secondary h-12 px-6 text-base">{x.login}</Link>
+              <Link to="/register" onClick={cta('hero')} className="btn btn-primary h-12 px-6 text-base">{x.start} <ArrowRight className="h-4 w-4" /></Link>
+              <Link to="/login" onClick={cta('login')} className="btn btn-secondary h-12 px-6 text-base">{x.login}</Link>
             </motion.div>
             <motion.p className="mt-3 text-sm text-zinc-500" {...f(0.3)}>✓ {x.trial}</motion.p>
             <motion.dl className="mt-10 grid max-w-md grid-cols-3 gap-4" {...f(0.36)}>
@@ -290,7 +311,7 @@ export default function LandingPage() {
                 <ul className="mt-6 flex-1 space-y-2.5 text-sm">
                   {x.plans[id].map((line) => <li key={line} className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" /> {line}</li>)}
                 </ul>
-                <Link to="/register" className={cn('btn mt-6 w-full', id === 'pro' ? 'btn-primary' : 'btn-secondary')}>{x.choose}</Link>
+                <Link to="/register" onClick={cta('pricing')} className={cn('btn mt-6 w-full', id === 'pro' ? 'btn-primary' : 'btn-secondary')}>{x.choose}</Link>
               </motion.div>
             ))}
           </div>
@@ -300,7 +321,7 @@ export default function LandingPage() {
               <p className="text-lg font-semibold">{x.bTitle}</p>
               <p className="mt-1 text-sm text-white/85">{x.bText}</p>
             </div>
-            <Link to="/register" className="btn bg-white text-brand-700 hover:bg-brand-50">{x.start}</Link>
+            <Link to="/register" onClick={cta('bonus')} className="btn bg-white text-brand-700 hover:bg-brand-50">{x.start}</Link>
           </motion.div>
         </div>
       </section>
@@ -331,7 +352,7 @@ export default function LandingPage() {
           <div className="pointer-events-none absolute -bottom-24 -left-10 h-72 w-72 rounded-full bg-teal-500/20 blur-3xl" />
           <h2 className="relative text-3xl font-bold tracking-tight">{x.cta}</h2>
           <div className="relative mt-8 flex flex-wrap justify-center gap-3">
-            <Link to="/register" className="btn btn-primary h-12 px-6 text-base">{x.start} <ArrowRight className="h-4 w-4" /></Link>
+            <Link to="/register" onClick={cta('footer_cta')} className="btn btn-primary h-12 px-6 text-base">{x.start} <ArrowRight className="h-4 w-4" /></Link>
             <a href={SUPPORT.telegramUrl} onClick={tg} className="btn h-12 border border-white/20 bg-white/5 px-6 text-base text-white hover:bg-white/10"><Send className="h-4 w-4" /> @{SUPPORT.telegram}</a>
           </div>
         </motion.div>
@@ -346,6 +367,11 @@ export default function LandingPage() {
             <span className="hidden items-center gap-1.5 sm:flex"><Printer className="h-4 w-4" /> 58/80 mm</span>
           </div>
         </div>
+        <nav className="mx-auto mt-6 flex max-w-6xl flex-wrap gap-x-6 gap-y-2 px-4 text-xs sm:px-6">
+          {Object.entries(LEGAL_PATHS).map(([doc, path]) => (
+            <Link key={doc} to={path} className="hover:text-zinc-900 hover:underline dark:hover:text-white">{x.legal[doc]}</Link>
+          ))}
+        </nav>
       </footer>
     </div>
   );

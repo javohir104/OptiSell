@@ -18,6 +18,7 @@ import PlanCard from '../common/PlanBadge';
 import SupportCard from '../common/SupportCard';
 import OfflineBar from './OfflineBar';
 import ShopLocationGate from './ShopLocationGate';
+import { DemoBanner, OnboardingTour } from './Onboarding';
 import { PLAN_LABEL, hasFeature, isStaff, planFor } from '../../utils/plans';
 
 // `feature` = plan feature the page needs (shown with a lock otherwise); `staff` = sellers see it.
@@ -267,6 +268,8 @@ export default function AppLayout({ fallback = null }) {
         </header>
         <OfflineBar />
         <ShopLocationGate />
+        <DemoBanner />
+        <OnboardingTour />
         <main className="pb-tabbar mx-auto max-w-7xl px-4 pt-5 sm:px-6 lg:py-8">
           {/* .page-enter = staggered entrance for every page (see index.css); the dashboard animates itself. */}
           <motion.div key={location.pathname} className={location.pathname === '/dashboard' ? undefined : 'page-enter'}

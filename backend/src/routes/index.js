@@ -18,6 +18,7 @@ import supplierRoutes from './supplier.routes.js';
 import staffRoutes from './staff.routes.js';
 import bonusRoutes from './bonus.routes.js';
 import shopRoutes from './shop.routes.js';
+import onboardingRoutes from './onboarding.routes.js';
 import { botRoutes, telegramRoutes } from './telegram.routes.js';
 
 const router = Router();
@@ -45,6 +46,7 @@ router.use('/dashboard', requireAuth, ownerOnly, dashboardRoutes);
 router.use('/import', requireAuth, ownerOnly, importRoutes);
 router.use('/staff', requireAuth, ownerOnly, staffRoutes);
 router.use('/bonus', requireAuth, ownerOnly, bonusRoutes);
+router.use('/onboarding', requireAuth, ownerOnly, onboardingRoutes); // first-run demo products
 router.use('/telegram', requireAuth, ownerOnly, telegramRoutes);
 router.use('/profile', requireAuth, profileRoutes);
 router.use('/shops', requireAuth, shopRoutes); // shops map: every signed-in user sees it
