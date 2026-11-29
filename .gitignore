@@ -1,7 +1,25 @@
+# Secrets: only *.env.example files are committed
 .env
 .env.*
 !.env.example
+
+# Dependencies and build output
 node_modules/
 dist/
+coverage/
+
+# Local data (JSON store, backups)
 backend/data/
+
+# Python virtualenvs / caches (not part of the project)
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Logs and OS / editor junk
 *.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
