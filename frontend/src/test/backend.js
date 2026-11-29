@@ -38,10 +38,12 @@ export async function startBackend() {
    *   'gateway-timeout-after-save'  forward, backend saves, client gets 504
    *   'slow'            forward, backend saves, answer delayed by proxy.delayMs (client timeout)
    */
-  const proxy = { mode: 'pass', postSalesSeen: 0 };
+  const proxy = { mode: 'pass', postSalesSeen: 0, customerMode: 'pass' };
   const proxyServer = await listen(http.createServer((req, res) => {
     const isSalePost = req.method === 'POST' && req.url.startsWith('/api/sales') && !req.url.includes('/return');
-    const mode = isSalePost ? proxy.mode : 'pass';
+    // proxy.customerMode: same modes, for POST /api/customers (new customer from the cart)
+    const isCustomerPost = req.method === 'POST' && req.url.split('?')[0] === '/api/customers';
+    const mode = isSalePost ? proxy.mode : isCustomerPost ? proxy.customerMode : 'pass';
     if (isSalePost) proxy.postSalesSeen += 1;
     if (mode === 'down') { req.socket.destroy(); return; }
     if (/^\d{3}$/.test(mode)) {

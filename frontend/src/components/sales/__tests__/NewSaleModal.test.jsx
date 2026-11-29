@@ -178,8 +178,7 @@ describe('one Idempotency-Key per real sale', () => {
     mount();
     await addBread();
     fireEvent.change(document.querySelector('select'), { target: { value: '__new' } });
-    // (the existing input has no id, so its label is not linked: find it through the label's wrapper)
-    fireEvent.change(screen.getByText(tr('cust.name')).parentElement.querySelector('input'), { target: { value: 'Ali' } });
+    fireEvent.change(screen.getByLabelText(tr('cust.name')), { target: { value: 'Ali' } });
     await submit();
     await screen.findByTestId('unfinished-sale');
     fireEvent.click(screen.getByRole('button', { name: tr('cart.retrySame') }));
@@ -248,5 +247,194 @@ describe('accounts and storage', () => {
     expect(banner()).toBeNull();
     await submit();
     expect(keyOf(0)).toMatch(/^[A-Za-z0-9_\-:.]{8,100}$/);
+  });
+});
+
+describe('Phase 3.2: new customer whose create request got no answer', () => {
+  const NOW = () => new Date().toISOString();
+  const OLD = { id: 'cust-old', name: 'Old Buyer', phone: '+998 90 000 00 01', balance: 0, createdAt: '2026-01-01T00:00:00.000Z' };
+  const lost = () => Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK', request: {} }); // no response
+  const httpError = (status, code, message = code) => Object.assign(new Error(message), { response: { status, data: { error: { code, message } } } });
+  const OK = { sale: SALE, offline: false, replayedDifferent: false };
+  let serverCustomers;
+
+  beforeEach(() => {
+    serverCustomers = [OLD];
+    customersApi.list.mockReset();
+    customersApi.list.mockImplementation(async () => ({ items: [...serverCustomers] }));
+    customersApi.create.mockReset();
+  });
+
+  async function newCustomerSale(name, phone = '') {
+    await addBread();
+    await waitFor(() => expect(customersApi.list).toHaveBeenCalled()); // dropdown list loaded on open
+    fireEvent.change(document.querySelector('select'), { target: { value: '__new' } });
+    fireEvent.change(screen.getByLabelText(tr('cust.name')), { target: { value: name } });
+    if (phone) fireEvent.change(screen.getByLabelText(tr('field.phone')), { target: { value: phone } });
+  }
+  const retry = async () => {
+    fireEvent.click(screen.getByRole('button', { name: tr('cart.retrySame') }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  };
+
+  it('label association: name and phone inputs are reachable by their labels', async () => {
+    mount();
+    await newCustomerSale('Ali', '+998 90 123 45 67');
+    expect(screen.getByLabelText(tr('cust.name')).id).toBe('new-customer-name');
+    expect(screen.getByLabelText(tr('field.phone')).id).toBe('new-customer-phone');
+    expect(screen.getByLabelText(tr('field.phone')).value).toBe('+998 90 123 45 67');
+  });
+
+  it('1) saved on the server but the answer was lost: retry finds and REUSES it (no second create), same sale key', async () => {
+    customersApi.create.mockImplementationOnce(async (c) => { serverCustomers.push({ id: 'cust-ali', name: c.name, phone: '', balance: 0, createdAt: NOW() }); throw lost(); });
+    salesApi.createSale.mockResolvedValueOnce(OK);
+    mount();
+    await newCustomerSale('Ali');
+    await submit();
+    expect(await screen.findByText(tr('cart.customerUnknown'))).toBeTruthy();
+    expect(salesApi.createSale).not.toHaveBeenCalled(); // no sale before the customer is known
+    const key = stored().key;
+    expect(stored().pendingCustomer).toMatchObject({ name: 'Ali', phone: '' });
+    await retry();
+    await waitFor(() => expect(salesApi.createSale).toHaveBeenCalledTimes(1));
+    expect(customersApi.create).toHaveBeenCalledTimes(1);
+    expect(salesApi.createSale.mock.calls[0][0].customerId).toBe('cust-ali');
+    expect(keyOf(0)).toBe(key);
+    expect(serverCustomers.filter((c) => c.name === 'Ali')).toHaveLength(1);
+  });
+
+  it('2) NOT saved on the server: retry creates exactly one customer', async () => {
+    customersApi.create
+      .mockRejectedValueOnce(lost())
+      .mockImplementationOnce(async (c) => { const nc = { id: 'cust-vali', name: c.name, phone: '', balance: 0, createdAt: NOW() }; serverCustomers.push(nc); return nc; });
+    salesApi.createSale.mockResolvedValueOnce(OK);
+    mount();
+    await newCustomerSale('Vali');
+    await submit();
+    await screen.findByText(tr('cart.customerUnknown'));
+    await retry();
+    await waitFor(() => expect(salesApi.createSale).toHaveBeenCalledTimes(1));
+    expect(customersApi.create).toHaveBeenCalledTimes(2);
+    expect(serverCustomers.filter((c) => c.name === 'Vali')).toHaveLength(1);
+    expect(salesApi.createSale.mock.calls[0][0].customerId).toBe('cust-vali');
+  });
+
+  it('3) several matching customers: no automatic choice; the cashier picks, then the sale is sent with the same key', async () => {
+    customersApi.create.mockImplementationOnce(async () => {
+      serverCustomers.push({ id: 'cust-a1', name: 'Aziz', phone: '', balance: 0, createdAt: NOW() }, { id: 'cust-a2', name: 'Aziz', phone: '', balance: 0, createdAt: NOW() });
+      throw lost();
+    });
+    salesApi.createSale.mockResolvedValueOnce(OK);
+    mount();
+    await newCustomerSale('Aziz');
+    await submit();
+    const key = stored().key;
+    await retry();
+    const choice = await screen.findByTestId('customer-choice');
+    expect(choice.querySelectorAll('button')).toHaveLength(2);
+    expect(salesApi.createSale).not.toHaveBeenCalled();
+    expect(customersApi.create).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getAllByRole('button', { name: new RegExp(tr('cust.useThis', { name: 'Aziz' })) })[1]);
+    expect(screen.queryByTestId('customer-choice')).toBeNull();
+    await submit();
+    expect(salesApi.createSale).toHaveBeenCalledTimes(1);
+    expect(salesApi.createSale.mock.calls[0][0].customerId).toBe('cust-a2');
+    expect(keyOf(0)).toBe(key);
+  });
+
+  it('4) 409 DUPLICATE_PHONE: list refreshed, the cashier confirms the existing customer', async () => {
+    customersApi.create.mockRejectedValueOnce(httpError(409, 'DUPLICATE_PHONE', 'A customer with this phone number already exists'));
+    salesApi.createSale.mockResolvedValueOnce(OK);
+    mount();
+    await newCustomerSale('Someone', '998900000001'); // same digits as OLD
+    const listCallsBefore = customersApi.list.mock.calls.length;
+    await submit();
+    expect(await screen.findByText(tr('cust.duplicatePhone'))).toBeTruthy();
+    expect(customersApi.list.mock.calls.length).toBeGreaterThan(listCallsBefore); // refreshed
+    expect(salesApi.createSale).not.toHaveBeenCalled(); // nothing chosen automatically
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(tr('cust.useThis', { name: OLD.name })) }));
+    await submit();
+    expect(salesApi.createSale.mock.calls[0][0].customerId).toBe(OLD.id);
+    expect(customersApi.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('5) definite 400: no customer lookup, the server message is shown, nothing pending', async () => {
+    customersApi.create.mockRejectedValueOnce(httpError(400, 'VALIDATION_ERROR', 'name: Too long'));
+    mount();
+    await newCustomerSale('X');
+    const listCallsBefore = customersApi.list.mock.calls.length;
+    await submit();
+    expect(await screen.findByText('name: Too long')).toBeTruthy();
+    expect(customersApi.list.mock.calls.length).toBe(listCallsBefore);
+    expect(screen.queryByTestId('customer-choice')).toBeNull();
+    expect(banner()).toBeNull();
+    expect(stored()).toBeNull();
+  });
+
+  it('pending customer survives a reload; the lookup still runs first; same key', async () => {
+    customersApi.create.mockImplementationOnce(async (c) => { serverCustomers.push({ id: 'cust-r', name: c.name, phone: '', balance: 0, createdAt: NOW() }); throw lost(); });
+    mount();
+    await newCustomerSale('Rustam');
+    await submit();
+    const key = stored().key;
+    cleanup(); // reload
+    salesApi.createSale.mockResolvedValueOnce(OK);
+    mount();
+    await screen.findByTestId('unfinished-sale');
+    expect(screen.getByLabelText(tr('cust.name')).value).toBe('Rustam');
+    await retry();
+    await waitFor(() => expect(salesApi.createSale).toHaveBeenCalledTimes(1));
+    expect(customersApi.create).toHaveBeenCalledTimes(1);
+    expect(salesApi.createSale.mock.calls[0][0].customerId).toBe('cust-r');
+    expect(keyOf(0)).toBe(key);
+  });
+
+  it('the lookup itself fails (still offline): nothing is created, still unfinished, same key', async () => {
+    customersApi.create.mockRejectedValueOnce(lost());
+    mount();
+    await newCustomerSale('Bekzod');
+    await submit();
+    const key = stored().key;
+    customersApi.list.mockRejectedValue(lost());
+    await retry();
+    expect(customersApi.create).toHaveBeenCalledTimes(1);
+    expect(salesApi.createSale).not.toHaveBeenCalled();
+    expect(banner()).toBeTruthy();
+    expect(stored().key).toBe(key);
+    expect(stored().pendingCustomer.name).toBe('Bekzod');
+  });
+
+  it('8) another user never sees or uses the first user\'s pending customer or sale', async () => {
+    customersApi.create.mockRejectedValueOnce(lost());
+    mount();
+    await newCustomerSale('Ali');
+    await submit();
+    const key = stored().key;
+    cleanup();
+    state.user = U2;
+    state.tokenOwner = U2.id;
+    mount();
+    await screen.findByRole('button', { name: /Non/ });
+    expect(banner()).toBeNull();
+    expect(screen.queryByLabelText(tr('cust.name'))).toBeNull();
+    expect(stored(U2.id)).toBeNull();
+    expect(stored(U1.id)).toMatchObject({ key, pendingCustomer: { name: 'Ali' } });
+  });
+
+  it('double submit during customer recovery still sends one lookup, one customer, one sale', async () => {
+    customersApi.create.mockImplementationOnce(async (c) => { serverCustomers.push({ id: 'cust-d', name: c.name, phone: '', balance: 0, createdAt: NOW() }); throw lost(); });
+    let finish;
+    salesApi.createSale.mockImplementation(() => new Promise((r) => { finish = r; }));
+    mount();
+    await newCustomerSale('Dilshod');
+    await submit();
+    await act(async () => {
+      const form = document.getElementById('cart-form');
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    await waitFor(() => expect(salesApi.createSale).toHaveBeenCalledTimes(1));
+    expect(customersApi.create).toHaveBeenCalledTimes(1);
+    await act(async () => finish(OK));
   });
 });
