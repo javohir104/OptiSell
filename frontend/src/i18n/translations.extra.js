@@ -318,6 +318,7 @@ export const EXTRA = {
   'forgot.title': ['Reset password', 'Сброс пароля', 'Parolni tiklash'],
   'forgot.subtitle': ['Enter your email. We will send a code to the Telegram chat linked to your account.', 'Введите почту. Мы отправим код в Telegram, подключённый к аккаунту.', "Pochtangizni kiriting. Akkauntga ulangan Telegram'ga kod yuboramiz."],
   'forgot.codeSent': ['If this account has Telegram connected, the code is already in the OptiSell bot chat.', 'Если к аккаунту подключён Telegram, код уже в чате бота OptiSell.', "Akkauntga Telegram ulangan bo'lsa, kod OptiSell bot chatiga yuborildi."],
+  'forgot.codeSentMail': ['If this account exists, the code is in the OptiSell Telegram bot chat or in your email (check Spam too).', 'Если аккаунт существует, код в чате Telegram-бота OptiSell или на почте (проверьте и «Спам»).', "Akkaunt mavjud bo'lsa, kod OptiSell Telegram botiga yoki emailingizga yuborildi (Spam papkasini ham tekshiring)."],
   'forgot.send': ['Send code', 'Отправить код', 'Kod yuborish'],
   'forgot.code': ['6-digit code', 'Код из 6 цифр', '6 xonali kod'],
   'forgot.codeBad': ['Enter the 6-digit code', 'Введите код из 6 цифр', '6 xonali kodni kiriting'],

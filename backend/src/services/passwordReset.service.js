@@ -2,7 +2,8 @@
  * "Forgot password".
  *
  *   1. POST /auth/password/forgot { email }  -> a 6-digit code is sent to the account's linked
- *      Telegram chat (the answer never says whether the email exists).
+ *      Telegram chat, or by email when there is no Telegram and SMTP is configured
+ *      (the answer never says whether the email exists).
  *   2. POST /auth/password/reset { email, code, new_password }
  *
  * Accounts without Telegram: support (or the admin panel) creates a one-time reset link:
@@ -16,6 +17,7 @@ import { env } from '../config/env.js';
 import { update } from '../db/store.js';
 import { AppError } from '../utils/AppError.js';
 import { sendTelegramText } from './telegram.service.js';
+import { mailConfigured, sendMail } from './mailer.service.js';
 import { findUser, findUserByEmail } from './user.shared.js';
 
 const CODE_TTL_MS = 15 * 60_000;
@@ -31,19 +33,47 @@ const TEXT = {
   en: (c) => `🔐 Your OptiSell password reset code: <b>${c}</b>\n\nValid for 15 minutes. If you didn't ask for it, ignore this message.`,
 };
 
-/** Always resolves the same way, so the answer never reveals which emails are registered. */
+const MAIL = {
+  subject: 'OptiSell: parolni tiklash kodi / код для сброса пароля',
+  text: (c) => [
+    `OptiSell parolini tiklash kodi: ${c}`,
+    '15 daqiqa amal qiladi. Agar siz so\'ramagan bo\'lsangiz, bu xatni e\'tiborsiz qoldiring.',
+    '',
+    `Код для сброса пароля OptiSell: ${c}`,
+    'Действует 15 минут. Если вы не запрашивали — просто проигнорируйте.',
+  ].join('\n'),
+  html: (c) => `<p>OptiSell parolini tiklash kodi / код для сброса пароля:</p>
+<p style="font-size:28px;font-weight:700;letter-spacing:6px;font-family:monospace">${c}</p>
+<p>15 daqiqa amal qiladi. Agar siz so'ramagan bo'lsangiz, bu xatni e'tiborsiz qoldiring.<br>
+Действует 15 минут. Если вы не запрашивали — просто проигнорируйте.</p>`,
+};
+
+function issueCode(user) {
+  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+  update('users', user, {
+    reset_code_hash: sha(code),
+    reset_code_expires_at: new Date(Date.now() + CODE_TTL_MS).toISOString(),
+    reset_code_tries: 0,
+  }, { touch: false });
+  return code;
+}
+
+/**
+ * The code goes to the linked Telegram chat; accounts without Telegram get it by email (when SMTP
+ * is configured). Always resolves the same way, so the answer never reveals which emails are registered.
+ */
 export async function requestReset(email) {
   const user = findUserByEmail(email);
-  if (user && user.telegram_chat_id && user.is_active !== false) {
-    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-    update('users', user, {
-      reset_code_hash: sha(code),
-      reset_code_expires_at: new Date(Date.now() + CODE_TTL_MS).toISOString(),
-      reset_code_tries: 0,
-    }, { touch: false });
-    await sendTelegramText(user.telegram_chat_id, (TEXT[user.telegram_lang] ?? TEXT.uz)(code));
+  if (user && user.is_active !== false) {
+    if (user.telegram_chat_id) {
+      await sendTelegramText(user.telegram_chat_id, (TEXT[user.telegram_lang] ?? TEXT.uz)(issueCode(user)));
+    } else if (mailConfigured()) {
+      const code = issueCode(user);
+      // Not awaited: a slow SMTP server must not make known emails answer slower than unknown ones.
+      void sendMail({ to: user.email, subject: MAIL.subject, text: MAIL.text(code), html: MAIL.html(code) });
+    }
   }
-  return { sent: true, channel: 'telegram' };
+  return { sent: true, channel: mailConfigured() ? 'telegram_or_email' : 'telegram' };
 }
 
 async function setPassword(user, password) {

@@ -34,12 +34,18 @@ export function ForgotPasswordPage() {
   const [pw, setPw] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  // The backend can also email the code (SMTP configured): the hint then mentions email too.
+  const [byEmail, setByEmail] = useState(false);
 
   const send = async (e) => {
     e.preventDefault();
     if (!EMAIL_RE.test(email.trim())) return setErr(t('err.email'));
     setBusy(true); setErr('');
-    try { await authApi.forgotPassword(email.trim()); setStep('code'); } catch (e2) { setErr(getErrorMessage(e2)); } finally { setBusy(false); }
+    try {
+      const res = await authApi.forgotPassword(email.trim());
+      setByEmail(res?.channel === 'telegram_or_email');
+      setStep('code');
+    } catch (e2) { setErr(getErrorMessage(e2)); } finally { setBusy(false); }
   };
   const reset = async (e) => {
     e.preventDefault();
@@ -54,7 +60,7 @@ export function ForgotPasswordPage() {
   };
 
   return (
-    <AuthShell title={t('forgot.title')} subtitle={step === 'email' ? t('forgot.subtitle') : t('forgot.codeSent')}
+    <AuthShell title={t('forgot.title')} subtitle={step === 'email' ? t('forgot.subtitle') : t(byEmail ? 'forgot.codeSentMail' : 'forgot.codeSent')}
       footer={<Link to="/login" className="font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400">{t('forgot.back')}</Link>}>
       {step === 'email' ? (
         <form onSubmit={send} className="space-y-4" noValidate>

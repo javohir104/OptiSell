@@ -116,6 +116,16 @@ const envSchema = z.object({
   TELEGRAM_LINK_SECRET: z.string().trim().default(''),
   // Local hour (APP_TIMEZONE) when the daily report is sent.
   DAILY_REPORT_HOUR: z.coerce.number().int().min(0).max(23).default(21),
+
+  // --- Email (SMTP, src/services/mailer.service.js). SMTP_HOST empty = email off. ---
+  SMTP_HOST: z.string().trim().default(''),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  // true = TLS from the first byte (port 465). false = STARTTLS upgrade (port 587).
+  SMTP_SECURE: bool,
+  SMTP_USER: z.string().trim().default(''),
+  SMTP_PASS: z.string().default(''),
+  // Sender, e.g. "OptiSell <no-reply@optisell.uz>"
+  SMTP_FROM: z.string().trim().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -125,6 +135,11 @@ if (!parsed.success) {
   for (const issue of parsed.error.issues) {
     console.error(`  - ${issue.path.join('.')}: ${issue.message}`);
   }
+  process.exit(1);
+}
+
+if (parsed.data.SMTP_HOST && !parsed.data.SMTP_FROM) {
+  console.error('Invalid environment configuration:\n  - SMTP_HOST is set but SMTP_FROM is empty');
   process.exit(1);
 }
 
