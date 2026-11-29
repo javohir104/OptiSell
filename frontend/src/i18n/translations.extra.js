@@ -222,6 +222,18 @@ export const EXTRA = {
   'offline.sendNow': ['Send now', 'Отправить', 'Hozir yuborish'],
   'offline.cached': ['Offline: showing the saved product list', 'Офлайн: показан сохранённый список товаров', "Oflayn: saqlangan mahsulotlar ro'yxati"],
 
+  // --- sale with an unknown outcome (Idempotency-Key kept for a safe retry)
+  'cart.unknownResult': ['No clear answer from the server: the sale may already be saved. Press "Try again" (it never creates a duplicate) or check the sales list.', 'Нет чёткого ответа сервера: продажа могла сохраниться. Нажмите «Повторить» (дубликата не будет) или проверьте список продаж.', "Serverdan aniq javob kelmadi: sotuv saqlangan bo'lishi mumkin. «Qayta urinish»ni bosing (takroriy sotuv yaratilmaydi) yoki sotuvlar ro'yxatini tekshiring."],
+  'cart.unfinishedTitle': ['Unfinished sale', 'Незавершённая продажа', 'Yakunlanmagan sotuv'],
+  'cart.unfinishedDesc': ['The last attempt got no clear answer. "Try again" is safe: the server never saves it twice. "Start a new sale" forgets it on this device.', 'Последняя попытка осталась без ответа. «Повторить» безопасно: сервер не сохранит её дважды. «Новая продажа» забудет её на этом устройстве.', "Oxirgi urinishga aniq javob kelmadi. «Qayta urinish» xavfsiz: server uni ikki marta saqlamaydi. «Yangi sotuv boshlash» uni bu qurilmada unutadi."],
+  'cart.unfinishedNotStored': ['This device could not store it: do not close the app before retrying.', 'Устройство не смогло её сохранить: не закрывайте приложение до повтора.', "Qurilma uni saqlay olmadi: qayta urinmaguncha ilovani yopmang."],
+  'cart.retrySame': ['Try again', 'Повторить', 'Qayta urinish'],
+  'cart.startNew': ['Start a new sale', 'Новая продажа', 'Yangi sotuv boshlash'],
+  'cart.replayedDifferent': ['An earlier attempt was already saved as {inv} with different items.', 'Предыдущая попытка уже сохранена как {inv} с другим составом.', "Oldingi urinish {inv} sifatida boshqa tarkib bilan saqlangan."],
+  'cart.replayedDifferentHint': ['This cart is NOT saved yet. Check {inv} in the sales list; press Sell again only to record this cart as a separate sale.', 'Эта корзина ещё НЕ сохранена. Проверьте чек в списке продаж; нажмите «Продать» снова, только чтобы записать её отдельной продажей.', "Bu savat hali SAQLANMAGAN. Sotuvlar ro'yxatini tekshiring; uni alohida sotuv sifatida yozish uchungina yana «Sotish»ni bosing."],
+  'cart.otherAccount': ['You are signed in with another account now. Reload the page.', 'Сейчас вход выполнен другим аккаунтом. Перезагрузите страницу.', 'Hozir boshqa akkaunt bilan kirilgan. Sahifani qayta yuklang.'],
+  'prod.quickSaleUnknown': ['No clear answer from the server: this sale may already be saved. Check the sales list before trying again.', 'Нет чёткого ответа сервера: продажа могла сохраниться. Проверьте список продаж, прежде чем повторять.', "Serverdan aniq javob kelmadi: sotuv saqlangan bo'lishi mumkin. Qayta urinishdan oldin sotuvlar ro'yxatini tekshiring."],
+
   // --- offline sales review
   'offq.title': ['Sales saved on this device', 'Продажи на этом устройстве', 'Shu qurilmadagi sotuvlar'],
   'offq.desc': ['Sales made without a server answer. Nothing here is deleted automatically.', 'Продажи без ответа сервера. Здесь ничего не удаляется автоматически.', "Server javobisiz qilingan sotuvlar. Bu yerdan hech narsa avtomatik o'chirilmaydi."],

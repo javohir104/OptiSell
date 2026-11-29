@@ -9,11 +9,15 @@ const FILES = [
   'components/layout/OfflineBar.jsx',
   'components/layout/OfflineSalesModal.jsx',
   'components/layout/PwaPrompts.jsx',
+  'components/sales/NewSaleModal.jsx', // Phase 3.1 (whole file: existing keys must exist too)
+  'pages/ProductsPage.jsx',
 ];
 // Keys built from a variable: t(`offq.status.${rec.status}`), t(`offq.tab.${x.id}`)
 const DYNAMIC = {
   'offq.status.': ['pending', 'syncing', 'failed', 'synced', 'discarded'],
   'offq.tab.': ['failed', 'pending', 'synced'],
+  'pay.': ['cash', 'card', 'transfer', 'debt'],
+  'stock.': ['ok', 'low', 'out', 'over'],
 };
 
 function usedKeys() {
