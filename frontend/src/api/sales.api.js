@@ -1,8 +1,73 @@
-import api, { unwrap } from './axios';
+import api, { tokenStorage, unwrap } from './axios';
 import { clean, getAll, num, toSale, toSaleRows } from './backend';
-import { isNetworkError, newKey, queueSale, reduceCachedStock } from '../utils/offline';
+import { isAmbiguous, newKey, queueSale, reduceCachedStock } from '../utils/offline';
 
 const postSale = (body, key) => api.post('/sales', body, { headers: { 'Idempotency-Key': key } }).then(unwrap);
+
+/** Account the current token belongs to (JWT `sub`, the user's own id), or null. Not a security check. */
+export function sessionUserId() {
+  const token = tokenStorage.get();
+  if (!token) return null;
+  try {
+    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(part)).sub ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/*
+ * Idempotency-Key of a sale whose answer was ambiguous (no answer, timeout, 5xx) but that could not
+ * be queued (sale on credit, or the device storage failed): pressing "Sell" again for the same sale
+ * reuses the key, so if the first request was saved the server returns it instead of a duplicate.
+ * Forgotten on a definite answer (2xx or 4xx), after it is queued, or after 15 minutes.
+ */
+const AMBIGUOUS_KEY = 'optisell_ambiguous_sale_keys';
+const AMBIGUOUS_TTL_MS = 15 * 60_000;
+const memoryKeys = {};
+function readKeys() {
+  try { return JSON.parse(sessionStorage.getItem(AMBIGUOUS_KEY)) || {}; } catch { return { ...memoryKeys }; }
+}
+function writeKeys(map) {
+  Object.keys(memoryKeys).forEach((k) => delete memoryKeys[k]);
+  Object.assign(memoryKeys, map);
+  try { sessionStorage.setItem(AMBIGUOUS_KEY, JSON.stringify(map)); } catch { /* memory copy is used */ }
+}
+const fingerprint = (userId, body) => `${userId ?? ''}|${JSON.stringify(body)}`;
+/** The key for this sale: the remembered one after an ambiguous answer, else a new one. */
+function keyForSale(fp) {
+  const map = readKeys();
+  const hit = map[fp];
+  if (hit && Date.now() - hit.at < AMBIGUOUS_TTL_MS) return hit.key;
+  return newKey();
+}
+function rememberKey(fp, key) {
+  const map = readKeys();
+  for (const [k, v] of Object.entries(map)) if (Date.now() - v.at >= AMBIGUOUS_TTL_MS) delete map[k];
+  map[fp] = { key, at: Date.now() };
+  writeKeys(map);
+}
+function forgetKey(fp) {
+  const map = readKeys();
+  if (map[fp]) { delete map[fp]; writeKeys(map); }
+}
+
+/** POST a sale with a key fixed before the first request; ambiguous answers keep the key. */
+async function postOnce(body, userId) {
+  const fp = fingerprint(userId ?? sessionUserId(), body);
+  const key = keyForSale(fp);
+  try {
+    const sale = await postSale(body, key);
+    forgetKey(fp);
+    return sale;
+  } catch (err) {
+    if (isAmbiguous(err)) rememberKey(fp, key);
+    else forgetKey(fp);
+    err.idempotencyKey = key;
+    err.saleFingerprint = fp;
+    throw err;
+  }
+}
 
 /** Cart form -> backend body. */
 function saleBody({ items, paymentMethod, customerId, customerName, dueDate, discountType, discountValue, note }) {
@@ -40,27 +105,40 @@ const real = {
   getSale: (id) => api.get(`/sales/${id}`).then(unwrap).then(toSale),
   /** Quick one-product sale (product page). */
   create: async ({ productId, quantity, unitPrice, customer, paymentMethod }) => {
-    const sale = await postSale(saleBody({ items: [{ productId, quantity, unitPrice }], paymentMethod, customerName: customer }), newKey());
+    const sale = await postOnce(saleBody({ items: [{ productId, quantity, unitPrice }], paymentMethod, customerName: customer }));
     return toSaleRows(sale)[0];
   },
   /**
-   * Cart sale. Without internet the sale is queued in this browser (and sent later) and
-   * `{ offline: true }` is returned instead of the saved sale.
+   * Cart sale. When the answer is ambiguous (no internet, timeout, 5xx) the sale is queued on this
+   * device under the SAME Idempotency-Key and with sold_at = now, sent later, and
+   * `{ sale: null, offline: true }` is returned instead of the saved sale.
    */
   createSale: async (cart, { userId } = {}) => {
     const body = saleBody(cart);
-    const key = newKey();
+    const soldAt = new Date().toISOString(); // the moment "Sell" was pressed
     try {
-      return { sale: toSale(await postSale(body, key)), offline: false };
+      return { sale: toSale(await postOnce(body, userId)), offline: false };
     } catch (err) {
-      if (!isNetworkError(err) || body.payment_method === 'debt') throw err;
-      queueSale({ userId, body, key, total: cart.expectedTotal, label: cart.items.map((it) => it.name).join(', ') });
+      // Sales on credit are not queued (as before); their key is remembered for the next press.
+      if (!isAmbiguous(err) || body.payment_method === 'debt' || !userId) throw err;
+      // Throws if the device cannot store it: the cashier then sees an error, never "saved".
+      await queueSale({
+        userId,
+        key: err.idempotencyKey,
+        body: { ...body, sold_at: soldAt },
+        soldAt,
+        total: cart.expectedTotal,
+        label: cart.items.map((it) => it.name).join(', '),
+        lines: cart.items.map((it) => ({ productId: it.productId, name: it.name, quantity: Number(it.quantity) })),
+      });
+      forgetKey(err.saleFingerprint);
       reduceCachedStock(userId, body.items);
       return { sale: null, offline: true };
     }
   },
-  /** Send a queued offline sale. */
+  /** Send a queued offline sale with its own (original) key. Resolves with the saved sale. */
   postQueued: (body, key) => postSale(body, key),
+  sessionUserId,
   /** Return some lines (`items` = [{ productId, quantity }]) or, without items, the whole sale. */
   returnSale: (id, { items, reason } = {}) =>
     api.post(`/sales/${id}/return`, clean({
