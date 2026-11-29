@@ -31,22 +31,58 @@ export function migrationFiles(dir = MIGRATIONS_DIR) {
     });
 }
 
+// Tables created by the first version of the project (backend/database/migrations/001_init.sql,
+// run by backend/src/database/migrator.js). Several share names with tables in 001_initial_schema.
+const FIRST_MIGRATOR_TABLES = ['users', 'products', 'inventory', 'sales', 'sale_items', 'inventory_movements', 'expenses'];
+const LEGACY_SCHEMA = 'legacy_v0';
+
 /**
- * The first version of the project (backend/src/database/migrator.js) created its own
- * schema_migrations table (version TEXT, checksum, no `name`). Databases set up back then still
- * have it, and `CREATE TABLE IF NOT EXISTS` keeps it, so reading `name` fails. Rename it out of
- * the way (nothing is deleted) and let this runner create its own table.
+ * Databases set up by the first migrator still have its schema_migrations table (version TEXT,
+ * checksum, no `name`) and its tables (users, products, ... with a different layout and no
+ * `extra` column). `CREATE TABLE IF NOT EXISTS` keeps the old schema_migrations, so reading `name`
+ * fails, and 001_initial_schema fails with `relation "users" already exists`.
+ *
+ * Move those objects into the separate schema legacy_v0. Nothing is deleted: the data stays
+ * readable as legacy_v0.users etc. Indexes, constraints and owned sequences move with each table,
+ * so their names no longer clash with the new schema either.
  */
-async function moveAsideLegacyMigrationsTable(client, log) {
+async function moveAsideFirstMigratorObjects(client, log) {
   const { rows } = await client.query(
-    `SELECT column_name FROM information_schema.columns
-      WHERE table_schema = current_schema() AND table_name = 'schema_migrations'`,
+    `SELECT table_name, bool_or(column_name = 'extra') AS has_extra, bool_or(column_name = 'name') AS has_name
+       FROM information_schema.columns
+      WHERE table_schema = current_schema()
+        AND table_name = ANY($1)
+      GROUP BY table_name`,
+    [[...FIRST_MIGRATOR_TABLES, 'schema_migrations', 'schema_migrations_legacy']],
   );
-  if (!rows.length || rows.some((r) => r.column_name === 'name')) return;
-  const { rows: taken } = await client.query(`SELECT to_regclass('schema_migrations_legacy') AS t`);
-  const target = taken[0].t ? `schema_migrations_legacy_${Date.now()}` : 'schema_migrations_legacy';
-  await client.query(`ALTER TABLE schema_migrations RENAME TO ${target}`);
-  log(`Old schema_migrations table (from the first migrator) renamed to ${target}.`);
+  const toMove = rows
+    .filter((r) => {
+      if (r.table_name === 'schema_migrations') return !r.has_name;
+      if (r.table_name === 'schema_migrations_legacy') return true; // renamed by an earlier version of this fix
+      return !r.has_extra;
+    })
+    .map((r) => r.table_name);
+  if (!toMove.length) return;
+
+  await client.query('BEGIN');
+  try {
+    await client.query(`CREATE SCHEMA IF NOT EXISTS ${LEGACY_SCHEMA}`);
+    for (const table of toMove) {
+      const { rows: taken } = await client.query('SELECT to_regclass($1) AS t', [`${LEGACY_SCHEMA}.${table}`]);
+      let name = table;
+      if (taken[0].t) {
+        // Same name already in legacy_v0: give the incoming one a unique name first.
+        name = `${table}_${Date.now()}`;
+        await client.query(`ALTER TABLE "${table}" RENAME TO "${name}"`);
+      }
+      await client.query(`ALTER TABLE "${name}" SET SCHEMA ${LEGACY_SCHEMA}`);
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw new Error(`Could not move the first migrator's tables to ${LEGACY_SCHEMA}: ${err.message}`);
+  }
+  log(`Tables from the first migrator moved to schema ${LEGACY_SCHEMA} (nothing deleted): ${toMove.join(', ')}`);
 }
 
 /**
@@ -56,7 +92,7 @@ async function moveAsideLegacyMigrationsTable(client, log) {
 export async function migrate(client, { dir = MIGRATIONS_DIR, log = console.log } = {}) {
   await client.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
   try {
-    await moveAsideLegacyMigrationsTable(client, log);
+    await moveAsideFirstMigratorObjects(client, log);
     await client.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
       version    INTEGER PRIMARY KEY,
       name       TEXT NOT NULL,
