@@ -1,5 +1,5 @@
 import { pingPg, pgEnabled } from '../db/postgres.js';
-import { db, storageKind } from '../db/store.js';
+import { db, storageKind, storageStatus } from '../db/store.js';
 
 export async function getHealth(req, res) {
   const kind = storageKind();
@@ -11,6 +11,7 @@ export async function getHealth(req, res) {
     data: {
       status: ok ? 'ok' : 'degraded',
       storage: kind,
+      ...(storageStatus() ? { storage_status: storageStatus() } : {}),
       db_ok: pg.ok,
       db_latency_ms: pg.latency_ms,
       users: db.users.length,

@@ -6,7 +6,7 @@ import { addMonths } from '../utils/dates.js';
 import { clickCheckoutUrl, clickConfigured } from './payments/click.js';
 import { paymeCheckoutUrl, paymeConfigured } from './payments/payme.js';
 import { findUser } from './user.shared.js';
-import { onPlanPaid } from './bonus.service.js';
+import { onPlanPaid, onPlanRefunded } from './bonus.service.js';
 
 /* ------------------------------------------------------------------ plans */
 
@@ -155,5 +155,25 @@ export function markPaid(paymentId) {
     });
   }
   onPlanPaid(payment);
+  return true;
+}
+
+/**
+ * Undo a paid payment whose money was returned (Payme CancelTransaction on a performed
+ * transaction). The months it bought are taken off the plan (if the user still has that plan) and
+ * the bonus points it gave are taken back. Idempotent: only a 'paid' payment changes.
+ */
+export function markRefunded(paymentId) {
+  const payment = findById('payments', paymentId);
+  if (!payment || payment.status !== 'paid') return false;
+  update('payments', payment, { status: 'refunded' });
+
+  const user = findUser(payment.user_id);
+  if (user && user.plan === payment.plan && user.plan_expires_at) {
+    update('users', user, { plan_expires_at: addMonths(user.plan_expires_at, -payment.months) });
+  } else if (user) {
+    console.warn(`Payment ${payment.order_no} refunded, but user ${user.id} is now on another plan: check the plan by hand.`);
+  }
+  onPlanRefunded(payment);
   return true;
 }

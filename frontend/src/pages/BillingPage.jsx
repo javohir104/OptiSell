@@ -14,7 +14,7 @@ import { cn } from '../utils/cn';
 import { haptic } from '../telegram';
 import SupportCard from '../components/common/SupportCard';
 
-const STATUS_TONE = { paid: 'success', pending: 'warning', cancelled: 'danger' };
+const STATUS_TONE = { paid: 'success', pending: 'warning', cancelled: 'danger', refunded: 'danger' };
 const PROVIDER_LABEL = { click: 'Click', payme: 'Payme', test: 'Test', points: 'Bonus', contest: 'Konkurs' };
 
 /** After returning from Click / Payme: poll the payment until it is paid (max ~2 min). */
@@ -32,7 +32,7 @@ function PaymentReturn({ id, onPaid }) {
         if (!alive) return;
         setStatus(p.status);
         if (p.status === 'paid') { haptic('success'); paidRef.current(); return; }
-        if (p.status === 'cancelled') return;
+        if (p.status === 'cancelled' || p.status === 'refunded') return;
       } catch { /* keep trying */ }
       if (alive && ++tries < 40) setTimeout(tick, 3000);
       else if (alive) setStatus('timeout');

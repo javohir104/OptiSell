@@ -38,3 +38,8 @@ export const changePasswordBody = z.strictObject({
   current_password: z.string().min(1).max(200),
   new_password: password,
 });
+
+/** Raw slug text; the rules (length, characters, reserved, taken) are checked by slug.service. */
+const slugText = z.string().trim().max(64);
+export const shopSlugQuery = z.strictObject({ slug: slugText });
+export const shopSlugBody = z.strictObject({ slug: slugText });

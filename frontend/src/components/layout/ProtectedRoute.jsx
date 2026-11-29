@@ -49,13 +49,15 @@ export default function ProtectedRoute() {
 }
 
 /**
- * Only for role 'admin'; everyone else is sent back to the dashboard (or shown access denied on admin host).
- * This only hides the page: the real protection is the backend, which answers 403 to non-admins.
+ * Only for role 'admin'; everyone else is sent back to the dashboard. This only hides the page:
+ * the real protection is the backend, which answers 403 to non-admins on every /api/admin call.
+ * `denied` replaces the redirect where "/" itself leads back here (admin.optisell.uz).
  */
-export function AdminRoute() {
+export function AdminRoute({ denied = null }) {
   const { user } = useAuth();
   if (user?.role !== 'admin') {
-    return isAdminHost() ? <AdminAccessDenied /> : <Navigate to="/" replace />;
+    if (isAdminHost()) return <AdminAccessDenied />;
+    return denied ?? <Navigate to="/" replace />;
   }
   return <Outlet />;
 }

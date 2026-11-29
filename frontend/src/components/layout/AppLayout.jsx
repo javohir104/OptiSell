@@ -17,6 +17,7 @@ import Avatar from '../common/Avatar';
 import PlanCard from '../common/PlanBadge';
 import SupportCard from '../common/SupportCard';
 import OfflineBar from './OfflineBar';
+import PwaPrompts from './PwaPrompts';
 import ShopLocationGate from './ShopLocationGate';
 import { PLAN_LABEL, hasFeature, isStaff, planFor } from '../../utils/plans';
 
@@ -266,6 +267,7 @@ export default function AppLayout({ fallback = null }) {
           </div>
         </header>
         <OfflineBar />
+        <PwaPrompts />
         <ShopLocationGate />
         <main className="pb-tabbar mx-auto max-w-7xl px-4 pt-5 sm:px-6 lg:py-8">
           {/* .page-enter = staggered entrance for every page (see index.css); the dashboard animates itself. */}

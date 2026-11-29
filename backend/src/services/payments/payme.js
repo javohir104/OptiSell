@@ -8,7 +8,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { env } from '../../config/env.js';
 import { db, update } from '../../db/store.js';
-import { findPayment, markPaid } from '../subscription.service.js';
+import { findPayment, markPaid, markRefunded } from '../subscription.service.js';
 
 export const paymeConfigured = () => Boolean(env.PAYME_MERCHANT_ID && env.PAYME_KEY);
 
@@ -32,18 +32,16 @@ class RpcError extends Error {
 
 const E = {
   auth: () => new RpcError(-32504, msg('Unauthorized', 'Недостаточно привилегий', "Ruxsat yo'q")),
-  method: () => new RpcError(-32601, msg('Method not found', 'Метод не найден', 'Metod topilmadi')),
+  method: (name) => new RpcError(-32601, msg('Method not found', 'Метод не найден', 'Metod topilmadi'), name),
   request: () => new RpcError(-32600, msg('Invalid request', 'Неверный запрос', "Noto'g'ri so'rov")),
+  parse: () => new RpcError(-32700, msg('Parse error', 'Ошибка разбора JSON', "JSON o'qib bo'lmadi")),
+  notPost: () => new RpcError(-32300, msg('Request method must be POST', 'Метод запроса должен быть POST', "So'rov POST bo'lishi kerak")),
   amount: () => new RpcError(-31001, msg('Wrong amount', 'Неверная сумма', "Noto'g'ri summa")),
   order: () => new RpcError(-31050, msg('Order not found', 'Заказ не найден', 'Buyurtma topilmadi'), 'order_id'),
-  orderBusy: () =>
-    new RpcError(-31051, msg('Order is already being paid', 'Заказ уже оплачивается', "Buyurtma allaqachon to'lanmoqda"), 'order_id'),
   orderPaid: () => new RpcError(-31052, msg('Order already paid', 'Заказ уже оплачен', "Buyurtma allaqachon to'langan"), 'order_id'),
   txn: () => new RpcError(-31003, msg('Transaction not found', 'Транзакция не найдена', 'Tranzaksiya topilmadi')),
   cannotPerform: () =>
     new RpcError(-31008, msg('Cannot perform operation', 'Невозможно выполнить операцию', "Amalni bajarib bo'lmaydi")),
-  cannotCancel: () =>
-    new RpcError(-31007, msg('Order completed, cannot cancel', 'Заказ выполнен, отмена невозможна', "Buyurtma bajarilgan, bekor qilib bo'lmaydi")),
 };
 
 function authorized(header) {
@@ -112,7 +110,8 @@ const methods = {
     }
 
     const order = checkOrder(params);
-    if (order.provider_txn_id) throw E.orderBusy();
+    // Another Payme transaction is already waiting for this order. The sandbox expects -31008 here.
+    if (order.provider_txn_id) throw E.cannotPerform();
     const time = Number(params.time) || Date.now();
     update('payments', order, { provider_txn_id: String(params.id), provider_state: 1, txn_create_time: time });
     return { create_time: time, transaction: order.id, state: 1 };
@@ -137,9 +136,13 @@ const methods = {
     if (t.provider_state === -1 || t.provider_state === -2) {
       return { transaction: t.id, cancel_time: n(t.txn_cancel_time), state: t.provider_state };
     }
-    // The subscription has already been delivered; refunds are handled manually.
-    if (t.provider_state === 2) throw E.cannotCancel();
     const time = Date.now();
+    if (t.provider_state === 2) {
+      // Money returned after the plan was delivered: state -2, the plan months are taken back.
+      update('payments', t, { provider_state: -2, cancel_reason: Number(params.reason) || null, txn_cancel_time: time });
+      markRefunded(t.id);
+      return { transaction: t.id, cancel_time: time, state: -2 };
+    }
     update('payments', t, {
       provider_state: -1,
       cancel_reason: Number(params.reason) || null,
@@ -171,14 +174,22 @@ const methods = {
   },
 };
 
-/** Handle one Payme JSON-RPC request. Payme expects HTTP 200 with the error inside the body. */
-export async function handlePayme(body, authHeader) {
-  const id = body?.id ?? null;
+/**
+ * Handle one Payme JSON-RPC request. Payme expects HTTP 200 with the error inside the body.
+ * `httpMethod` / `parseFailed` come from the route: a non-POST request is -32300, broken JSON -32700.
+ */
+export async function handlePayme(body, authHeader, { httpMethod = 'POST', parseFailed = false } = {}) {
+  const id = body && typeof body === 'object' && !Array.isArray(body) ? (body.id ?? null) : null;
   try {
+    if (httpMethod !== 'POST') throw E.notPost();
+    if (parseFailed) throw E.parse();
     if (!paymeConfigured() || !authorized(authHeader)) throw E.auth();
-    if (!body || typeof body.method !== 'string') throw E.request();
+    if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.method !== 'string') throw E.request();
+    if (body.params !== undefined && (typeof body.params !== 'object' || body.params === null || Array.isArray(body.params))) {
+      throw E.request();
+    }
     const fn = Object.hasOwn(methods, body.method) ? methods[body.method] : null;
-    if (!fn) throw E.method();
+    if (!fn) throw E.method(body.method);
     return { jsonrpc: '2.0', id, result: await fn(body.params ?? {}) };
   } catch (err) {
     if (err instanceof RpcError) {

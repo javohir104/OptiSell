@@ -81,6 +81,17 @@ export function onPlanPaid(payment) {
   award(user.referred_by, points, `referral_${payment.plan}`, `ref-paid:${payment.id}`, { ref_user_id: user.id, payment_id: payment.id });
 }
 
+/**
+ * A paid plan was refunded (Payme cancelled a performed transaction): take back the points that
+ * payment gave (to the buyer and to whoever invited them). Once per payment.
+ */
+export function onPlanRefunded(payment) {
+  const given = db.points_ledger.filter((r) => r.payment_id === payment.id && r.points > 0);
+  for (const r of given) {
+    award(r.user_id, -r.points, 'refund', `refund:${r.key}`, { payment_id: payment.id, ...(r.ref_user_id ? { ref_user_id: r.ref_user_id } : {}) });
+  }
+}
+
 /** Revenue (so'm, completed sales after returns) of an owner's shop on a local day. */
 function revenueOn(userId, day) {
   return db.sales

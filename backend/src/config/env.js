@@ -53,6 +53,16 @@ const envSchema = z.object({
         .filter(Boolean),
     ),
 
+  // Root domain of the site, e.g. optisell.uz. Allows https://optisell.uz and every one-level
+  // subdomain (https://app.optisell.uz, https://admin.optisell.uz, https://<shop>.optisell.uz).
+  // Empty = only the exact CORS_ORIGINS list.
+  CORS_ROOT_DOMAIN: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .default('')
+    .refine((v) => v === '' || /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v), 'CORS_ROOT_DOMAIN must be a bare domain like optisell.uz (no https://, no slash)'),
+
   BCRYPT_ROUNDS: z.coerce.number().int().min(8).max(14).default(10),
 
   // Business timezone used for "today", daily/weekly/monthly buckets and date filters.
@@ -114,6 +124,16 @@ const envSchema = z.object({
   UPTIME_CHECK_INTERVAL_MINUTES: z.coerce.number().min(1).max(60).default(5),
   UPTIME_ALERT_WEBHOOK_URL: z.string().trim().default(''),
   ADMIN_TELEGRAM_CHAT_ID: z.string().trim().default(''),
+
+  // --- Email (SMTP, src/services/mailer.service.js). SMTP_HOST empty = email off. ---
+  SMTP_HOST: z.string().trim().default(''),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  // true = TLS from the first byte (port 465). false = STARTTLS upgrade (port 587).
+  SMTP_SECURE: bool,
+  SMTP_USER: z.string().trim().default(''),
+  SMTP_PASS: z.string().default(''),
+  // Sender, e.g. "OptiSell <no-reply@optisell.uz>"
+  SMTP_FROM: z.string().trim().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -123,6 +143,11 @@ if (!parsed.success) {
   for (const issue of parsed.error.issues) {
     console.error(`  - ${issue.path.join('.')}: ${issue.message}`);
   }
+  process.exit(1);
+}
+
+if (parsed.data.SMTP_HOST && !parsed.data.SMTP_FROM) {
+  console.error('Invalid environment configuration:\n  - SMTP_HOST is set but SMTP_FROM is empty');
   process.exit(1);
 }
 
@@ -137,7 +162,9 @@ if (parsed.data.NODE_ENV === 'production') {
   if (/CHANGE_ME|replace|example|secret/i.test(parsed.data.JWT_SECRET)) {
     problems.push(`JWT_SECRET is still a placeholder. Generate one: node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`);
   }
-  if (!parsed.data.CORS_ORIGINS.length) problems.push('CORS_ORIGINS is empty: set it to the frontend URL, e.g. https://optisell.vercel.app');
+  if (!parsed.data.CORS_ORIGINS.length && !parsed.data.CORS_ROOT_DOMAIN) {
+    problems.push('CORS_ORIGINS and CORS_ROOT_DOMAIN are both empty: set CORS_ROOT_DOMAIN=optisell.uz (or list the frontend URLs in CORS_ORIGINS)');
+  }
   if (/CHANGE_ME/.test(parsed.data.ADMIN_PASSWORD)) problems.push('ADMIN_PASSWORD is still the CHANGE_ME placeholder');
   if (parsed.data.PAYMENTS_TEST_MODE) problems.push('PAYMENTS_TEST_MODE=true lets anyone activate a paid plan for free');
   if (problems.length) {

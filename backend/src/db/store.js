@@ -1,15 +1,19 @@
 /**
- * JSON file database.
+ * Data store.
  *
- * Every collection is one file: backend/data/<name>.json (an array of plain objects).
- * All data is loaded into memory when the server starts; every change is written to its file
- * immediately (atomic: write a temp file, then rename it over the old one).
+ * All data is kept in memory (db.users, db.products, ...) and every change goes through
+ * insert / update / remove below, which persist it:
+ *   - DATABASE_URL set  -> PostgreSQL, normal relational tables (see postgres.js, schema.js,
+ *                          migrations/). All changes of one request are written in one transaction.
+ *   - otherwise         -> JSON files backend/data/<name>.json (local use without a database),
+ *                          written atomically (temp file + rename) before the request answers.
  *
  * The server is one Node.js process and every change below runs synchronously, so two requests
- * can never change the same data at the same time — no locks or transactions are needed.
- * Services check everything first and only then change data, so a failed request changes nothing.
+ * can never change the same data at the same time. Services check everything first and only then
+ * change data, so a failed request changes nothing.
  *
- * In tests (NODE_ENV=test) nothing is written to disk.
+ * In tests (NODE_ENV=test) data stays in memory only — unless TEST_DATABASE_URL is set
+ * (`npm run test:pg`): then every test file runs against real Postgres in its own schema.
  */
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -20,7 +24,7 @@ import * as postgres from './postgres.js';
 export const COLLECTIONS = [
   'users',
   'products', // includes the current stock: quantity, low_stock_threshold, max_stock
-  'sales', // includes its line items: sale.items[]
+  'sales', // includes its line items: sale.items[] and returns: sale.returns[]
   'inventory_movements',
   'expenses',
   'imports',
@@ -36,7 +40,12 @@ export const COLLECTIONS = [
   'contest_winners', // monthly contest: who won which month
 ];
 
-export const persist = env.NODE_ENV !== 'test';
+const isTest = env.NODE_ENV === 'test';
+const testDatabaseUrl = isTest ? (process.env.TEST_DATABASE_URL ?? '').trim() : '';
+const databaseUrl = isTest ? testDatabaseUrl : env.DATABASE_URL;
+
+export const persist = !isTest || Boolean(testDatabaseUrl);
+const useFiles = !isTest && !env.DATABASE_URL;
 export const dataDir = path.resolve(env.DATA_DIR);
 const dir = dataDir;
 export const backupsDir = path.join(dataDir, 'backups');
@@ -48,20 +57,27 @@ function fileOf(name) {
   return path.join(dir, `${name}.json`);
 }
 
-/**
- * Write a collection to its file right away, so a change is on disk before the request answers.
- * Stopping the server at any moment (Ctrl+C, closing the window) never loses saved data.
- */
-export function save(name) {
-  if (!persist) return;
-  if (postgres.pgEnabled()) {
-    postgres.markDirty(name);
-    return;
-  }
+function writeFile(name) {
   const file = fileOf(name);
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(db[name], null, 2));
   fs.renameSync(tmp, file);
+}
+
+/**
+ * Persist a whole collection. Use insert / update / remove where possible: they tell Postgres
+ * exactly which row changed. save() is for code that changed rows in place.
+ */
+export function save(name) {
+  if (!persist) return;
+  if (postgres.pgEnabled()) postgres.markAll(name);
+  else if (useFiles) writeFile(name);
+}
+
+function rowChanged(name, row) {
+  if (!persist) return;
+  if (postgres.pgEnabled()) postgres.markRow(name, row);
+  else if (useFiles) writeFile(name);
 }
 
 /** Resolves when every change is stored (Postgres writes are sent in the background). */
@@ -69,13 +85,22 @@ export async function flush() {
   await postgres.flushPg();
 }
 
+/**
+ * Resolves true when every change made so far is committed (always true without Postgres, where
+ * JSON files are written synchronously), false if Postgres did not confirm within timeoutMs.
+ */
+export const whenWritten = (timeoutMs) => postgres.whenWritten(timeoutMs);
+
 /** Close the database connection (scripts call this so the process can exit). */
 export async function closeStorage() {
   await postgres.close();
 }
 
 /** Where data is kept: 'postgres' | 'json-files' | 'memory' (tests). */
-export const storageKind = () => (!persist ? 'memory' : postgres.pgEnabled() ? 'postgres' : 'json-files');
+export const storageKind = () => (postgres.pgEnabled() ? 'postgres' : useFiles ? 'json-files' : 'memory');
+
+/** Write queue of the Postgres store (for /api/health), or null. */
+export const storageStatus = () => (postgres.pgEnabled() ? postgres.pgStatus() : null);
 
 /** Backup folders, newest first (names are ISO timestamps, so they sort by time). */
 export function backupFolders() {
@@ -117,29 +142,45 @@ function readCollection(name) {
     fs.copyFileSync(file, `${file}.corrupt-${Date.now()}`);
     console.error(`!!! ${name}.json was damaged (${err.message}). Restored from backup ${backup.folder}.`);
     db[name] = backup.rows;
-    save(name);
+    if (useFiles) writeFile(name);
     return backup.rows;
   }
 }
 
-/** Load all collections: from Postgres when DATABASE_URL is set, else from backend/data. */
-export async function load() {
+/** The JSON files in DATA_DIR as { collection: rows[] }. */
+export function readLocalFiles() {
+  return Object.fromEntries(COLLECTIONS.map((name) => [name, fs.existsSync(fileOf(name)) ? readCollection(name) : []]));
+}
+
+/**
+ * Load all collections.
+ * Postgres: run migrations, then load the tables. A brand-new database is filled once from the
+ * old jsonb table (optisell_rows, from before the relational schema) or, if there is none, from
+ * the local JSON files — so upgrading never loses data.
+ */
+export async function load({ log = console.log } = {}) {
   if (!persist) return;
-  if (env.DATABASE_URL) {
-    const { data, total } = await postgres.connect(env.DATABASE_URL, COLLECTIONS, (name) => db[name]);
-    if (total === 0) {
-      // Empty database: move existing JSON files (if any) into it once, so nothing is lost.
-      const local = Object.fromEntries(COLLECTIONS.map((name) => [name, fs.existsSync(fileOf(name)) ? readCollection(name) : []]));
-      const rows = Object.values(local).reduce((s, l) => s + l.length, 0);
-      for (const name of COLLECTIONS) db[name] = local[name];
-      if (rows) {
-        await postgres.importAll(local);
-        console.log(`Postgres was empty: imported ${rows} rows from ${dir}`);
+  if (databaseUrl) {
+    const schema = isTest ? `test_${process.pid}_${randomUUID().slice(0, 8)}` : null;
+    await postgres.connect(databaseUrl, (name) => db[name], { schema, log: isTest ? () => {} : log });
+    if ((await postgres.countRows()) === 0) {
+      const legacy = await postgres.readLegacy();
+      if (legacy) {
+        const rows = Object.values(legacy).reduce((s, l) => s + l.length, 0);
+        await postgres.importAll(legacy, { renameLegacy: true });
+        log(`Moved ${rows} rows from the old jsonb table to the relational schema (old table kept as optisell_rows_legacy)`);
+      } else if (!isTest) {
+        const local = readLocalFiles();
+        const rows = Object.values(local).reduce((s, l) => s + l.length, 0);
+        if (rows) {
+          await postgres.importAll(local);
+          log(`Postgres was empty: imported ${rows} rows from ${dir}`);
+        }
       }
-    } else {
-      for (const name of COLLECTIONS) db[name] = data[name];
     }
-    console.log(`Storage: PostgreSQL (${total} rows loaded)`);
+    const { data, total } = await postgres.loadAll();
+    for (const name of COLLECTIONS) db[name] = data[name] ?? [];
+    log(`Storage: PostgreSQL (${total} rows loaded)`);
     return;
   }
   fs.mkdirSync(dir, { recursive: true });
@@ -152,24 +193,30 @@ export const now = () => new Date().toISOString();
 export function insert(name, row) {
   const full = { id: randomUUID(), created_at: now(), ...row };
   db[name].push(full);
-  save(name);
+  rowChanged(name, full);
   return full;
 }
 
 /** Change fields of a row in place and return it. */
 export function update(name, row, changes, { touch = true } = {}) {
   Object.assign(row, changes, touch ? { updated_at: now() } : {});
-  save(name);
+  rowChanged(name, row);
   return row;
 }
 
 /** Remove every row matching `match`. Returns how many were removed. */
 export function remove(name, match) {
-  const before = db[name].length;
-  db[name] = db[name].filter((row) => !match(row));
-  const removed = before - db[name].length;
-  if (removed) save(name);
-  return removed;
+  const removed = [];
+  db[name] = db[name].filter((row) => {
+    if (!match(row)) return true;
+    removed.push(row);
+    return false;
+  });
+  if (removed.length && persist) {
+    if (postgres.pgEnabled()) for (const row of removed) postgres.markDeleted(name, row.id);
+    else if (useFiles) writeFile(name);
+  }
+  return removed.length;
 }
 
 export const findById = (name, id) => db[name].find((row) => row.id === id) ?? null;

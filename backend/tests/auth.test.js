@@ -213,6 +213,25 @@ describe('forgot password', () => {
     assert.equal((await api('POST', '/api/auth/password/reset', { body: { email, code, new_password: 'Other1234x' } })).status, 400);
   });
 
+  it('accounts without Telegram get the code by email; the answer looks the same', async () => {
+    const { outbox: mails } = await import('../src/services/mailer.service.js');
+    const { email } = await registerUser();
+
+    const unknown = await api('POST', '/api/auth/password/forgot', { body: { email: 'nobody-mail@test.com' } });
+    const known = await api('POST', '/api/auth/password/forgot', { body: { email } });
+    assert.deepEqual(unknown.body, known.body);
+    assert.equal(mails.some((m) => m.to === 'nobody-mail@test.com'), false);
+
+    const mail = mails.filter((m) => m.to === email).at(-1);
+    assert.ok(mail, 'email was sent');
+    const code = /: (\d{6})/.exec(mail.text)[1];
+    assert.match(mail.html, new RegExp(code));
+
+    const ok = await api('POST', '/api/auth/password/reset', { body: { email, code, new_password: 'MailPassw0rd' } });
+    assert.equal(ok.status, 200);
+    assert.equal((await api('POST', '/api/auth/login', { body: { email, password: 'MailPassw0rd' } })).status, 200);
+  });
+
   it('admin reset link works once', async () => {
     const { createResetLink } = await import('../src/services/passwordReset.service.js');
     const { email, user } = await registerUser();
