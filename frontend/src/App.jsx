@@ -15,6 +15,10 @@ import { useI18n } from './i18n';
 import { usePageTracking } from './hooks/usePageTracking';
 import Splash from './components/layout/Splash';
 import WelcomeOverlay from './components/layout/WelcomeOverlay';
+import AdminLayout from './components/layout/AdminLayout';
+import ExternalRedirect from './components/layout/ExternalRedirect';
+import PublicShopPage from './pages/PublicShopPage';
+import { SITE, currentSite } from './utils/host';
 
 // App pages are code-split so the login screen loads fast and charts load on demand.
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
@@ -59,59 +63,7 @@ export default function App() {
     <>
       <Splash />
       <WelcomeOverlay />
-      <Routes>
-        <Route path="/" element={<RootRoute landing={<Suspense fallback={null}><LandingPage /></Suspense>} />} />
-        <Route element={<GuestRoute />}>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
-          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-        </Route>
-        <Route element={<ProtectedRoute />}>
-          <Route element={<AppLayout fallback={<PageFallback />} />}>
-            {/* Sellers (staff): sales, nasiya and their profile. */}
-            <Route path="/sales" element={<SalesPage />} />
-            <Route path="/profile" element={<ProfilePage />} />
-            <Route path="/shops" element={<ShopsMapPage />} />
-            <Route path="/shops/:id" element={<ShopCatalogPage />} />
-            <Route element={<FeatureRoute feature="debts" />}>
-              <Route path="/customers" element={<CustomersPage />} />
-            </Route>
-            {/* Owner only */}
-            <Route element={<FeatureRoute ownerOnly />}>
-              <Route path="/dashboard" element={<DashboardPage />} />
-              <Route path="/products" element={<ProductsPage />} />
-              <Route path="/inventory" element={<InventoryPage />} />
-              <Route path="/inventory/count" element={<StockCountPage />} />
-              <Route path="/labels" element={<LabelsPage />} />
-              <Route path="/forecast" element={<ForecastPage />} />
-              <Route path="/ai" element={<Navigate to="/forecast" replace />} />
-              <Route path="/import" element={<ImportPage />} />
-              <Route path="/billing" element={<BillingPage />} />
-              <Route path="/staff" element={<StaffPage />} />
-              <Route path="/bonus" element={<BonusPage />} />
-              <Route path="/contest" element={<ContestPage />} />
-              {/* Pro plan and up */}
-              <Route element={<FeatureRoute feature="expenses" />}>
-                <Route path="/expenses" element={<ExpensesPage />} />
-              </Route>
-              <Route element={<FeatureRoute feature="analytics" />}>
-                <Route path="/analytics" element={<AnalyticsPage />} />
-                <Route path="/reports" element={<ReportsPage />} />
-              </Route>
-              <Route element={<FeatureRoute feature="suppliers" />}>
-                <Route path="/suppliers" element={<SuppliersPage />} />
-              </Route>
-            </Route>
-            <Route element={<AdminRoute />}>
-              <Route path="/admin" element={<AdminPage />} />
-            </Route>
-          </Route>
-        </Route>
-        {/* Outside GuestRoute: it must work even if this browser is already signed in. */}
-        <Route path="/tg-google" element={<TelegramGooglePage />} />
-        <Route path="/reset-password" element={<ResetPasswordPage />} />
-        <Route path="*" element={<NotFoundPage />} />
-      </Routes>
+      <Routes>{siteRoutes(SITE_NOW)}</Routes>
       <Toaster
         position={window.matchMedia('(max-width: 1023px)').matches ? 'top-center' : 'top-right'}
         containerStyle={{ top: 'calc(env(safe-area-inset-top) + 12px)' }}
@@ -127,6 +79,122 @@ export default function App() {
           success: { iconTheme: { primary: '#059669', secondary: '#fff' } },
         }}
       />
+    </>
+  );
+}
+
+// Decided once per page load from the hostname (see utils/host.js).
+const SITE_NOW = currentSite();
+
+function siteRoutes({ kind, slug }) {
+  switch (kind) {
+    case SITE.LANDING:
+      return landingRoutes();
+    case SITE.ADMIN:
+      return adminRoutes();
+    case SITE.SHOP:
+      return <Route path="*" element={<PublicShopPage slug={slug} />} />;
+    case SITE.APP:
+      return appRoutes({ onlyApp: true });
+    default:
+      return appRoutes({ onlyApp: false });
+  }
+}
+
+/** optisell.uz: the landing page; /login, /register, /reset-password... continue on app.optisell.uz. */
+function landingRoutes() {
+  return (
+    <>
+      <Route path="/" element={<Suspense fallback={null}><LandingPage /></Suspense>} />
+      <Route path="*" element={<ExternalRedirect site={SITE.APP} />} />
+    </>
+  );
+}
+
+/** admin.optisell.uz: sign-in and the admin panel, nothing else. */
+function adminRoutes() {
+  return (
+    <>
+      <Route path="/" element={<Navigate to="/admin" replace />} />
+      <Route element={<GuestRoute />}>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      </Route>
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route element={<ProtectedRoute />}>
+        <Route element={<AdminLayout fallback={<PageFallback />} />}>
+          <Route element={<AdminRoute denied={<NotFoundPage />} />}>
+            <Route path="/admin" element={<AdminPage />} />
+          </Route>
+        </Route>
+      </Route>
+      <Route path="*" element={<NotFoundPage />} />
+    </>
+  );
+}
+
+/**
+ * The shop app. onlyApp = app.optisell.uz: "/" goes to sign-in (the landing lives on the root
+ * domain) and /admin moves to admin.optisell.uz. Otherwise (localhost, vercel.app) every route works.
+ */
+function appRoutes({ onlyApp }) {
+  const landing = onlyApp ? <Navigate to="/login" replace /> : <Suspense fallback={null}><LandingPage /></Suspense>;
+  return (
+    <>
+      <Route path="/" element={<RootRoute landing={landing} />} />
+      <Route element={<GuestRoute />}>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      </Route>
+      {onlyApp && <Route path="/admin" element={<ExternalRedirect site={SITE.ADMIN} />} />}
+      <Route element={<ProtectedRoute />}>
+        <Route element={<AppLayout fallback={<PageFallback />} />}>
+          {/* Sellers (staff): sales, nasiya and their profile. */}
+          <Route path="/sales" element={<SalesPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/shops" element={<ShopsMapPage />} />
+          <Route path="/shops/:id" element={<ShopCatalogPage />} />
+          <Route element={<FeatureRoute feature="debts" />}>
+            <Route path="/customers" element={<CustomersPage />} />
+          </Route>
+          {/* Owner only */}
+          <Route element={<FeatureRoute ownerOnly />}>
+            <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/products" element={<ProductsPage />} />
+            <Route path="/inventory" element={<InventoryPage />} />
+            <Route path="/inventory/count" element={<StockCountPage />} />
+            <Route path="/labels" element={<LabelsPage />} />
+            <Route path="/forecast" element={<ForecastPage />} />
+            <Route path="/ai" element={<Navigate to="/forecast" replace />} />
+            <Route path="/import" element={<ImportPage />} />
+            <Route path="/billing" element={<BillingPage />} />
+            <Route path="/staff" element={<StaffPage />} />
+            <Route path="/bonus" element={<BonusPage />} />
+            <Route path="/contest" element={<ContestPage />} />
+            {/* Pro plan and up */}
+            <Route element={<FeatureRoute feature="expenses" />}>
+              <Route path="/expenses" element={<ExpensesPage />} />
+            </Route>
+            <Route element={<FeatureRoute feature="analytics" />}>
+              <Route path="/analytics" element={<AnalyticsPage />} />
+              <Route path="/reports" element={<ReportsPage />} />
+            </Route>
+            <Route element={<FeatureRoute feature="suppliers" />}>
+              <Route path="/suppliers" element={<SuppliersPage />} />
+            </Route>
+          </Route>
+          {!onlyApp && (
+            <Route element={<AdminRoute />}>
+              <Route path="/admin" element={<AdminPage />} />
+            </Route>
+          )}
+        </Route>
+      </Route>
+      {/* Outside GuestRoute: it must work even if this browser is already signed in. */}
+      <Route path="/tg-google" element={<TelegramGooglePage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="*" element={<NotFoundPage />} />
     </>
   );
 }

@@ -1,5 +1,6 @@
 // This file runs in its own process, so we can lower the auth rate limit before the app loads.
 process.env.AUTH_RATE_LIMIT_MAX = '3';
+process.env.CORS_ROOT_DOMAIN = 'optisell.uz';
 
 const { describe, it, before, after } = await import('node:test');
 const assert = (await import('node:assert/strict')).default;
@@ -30,6 +31,13 @@ describe('HTTP hardening', () => {
     assert.equal(ok.headers.get('access-control-allow-origin'), 'http://localhost:5173');
     const evil = await api('GET', '/api/health', { headers: { origin: 'https://evil.example' } });
     assert.equal(evil.headers.get('access-control-allow-origin'), null);
+  });
+
+  it('CORS allows subdomains of CORS_ROOT_DOMAIN, not look-alikes', async () => {
+    const shop = await api('GET', '/api/health', { headers: { origin: 'https://my-shop.optisell.uz' } });
+    assert.equal(shop.headers.get('access-control-allow-origin'), 'https://my-shop.optisell.uz');
+    const fake = await api('GET', '/api/health', { headers: { origin: 'https://optisell.uz.evil.example' } });
+    assert.equal(fake.headers.get('access-control-allow-origin'), null);
   });
 
   it('returns JSON 404 for unknown routes', async () => {

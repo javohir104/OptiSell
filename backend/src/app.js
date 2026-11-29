@@ -7,6 +7,7 @@ import routes from './routes/index.js';
 import { apiLimiter } from './middleware/rateLimiters.js';
 import { notFound } from './middleware/notFound.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { isAllowedOrigin } from './utils/cors.js';
 
 export function createApp() {
   const app = express();
@@ -21,7 +22,9 @@ export function createApp() {
     cors({
       origin(origin, cb) {
         // Allow non-browser clients (curl, Postman, Python AI service) with no Origin header.
-        if (!origin || env.CORS_ORIGINS.includes(origin)) return cb(null, true);
+        if (!origin || isAllowedOrigin(origin, { origins: env.CORS_ORIGINS, rootDomain: env.CORS_ROOT_DOMAIN })) {
+          return cb(null, true);
+        }
         return cb(null, false);
       },
       credentials: true,

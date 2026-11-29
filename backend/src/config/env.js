@@ -53,6 +53,16 @@ const envSchema = z.object({
         .filter(Boolean),
     ),
 
+  // Root domain of the site, e.g. optisell.uz. Allows https://optisell.uz and every one-level
+  // subdomain (https://app.optisell.uz, https://admin.optisell.uz, https://<shop>.optisell.uz).
+  // Empty = only the exact CORS_ORIGINS list.
+  CORS_ROOT_DOMAIN: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .default('')
+    .refine((v) => v === '' || /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v), 'CORS_ROOT_DOMAIN must be a bare domain like optisell.uz (no https://, no slash)'),
+
   BCRYPT_ROUNDS: z.coerce.number().int().min(8).max(14).default(10),
 
   // Business timezone used for "today", daily/weekly/monthly buckets and date filters.
@@ -129,7 +139,9 @@ if (parsed.data.NODE_ENV === 'production') {
   if (/CHANGE_ME|replace|example|secret/i.test(parsed.data.JWT_SECRET)) {
     problems.push(`JWT_SECRET is still a placeholder. Generate one: node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`);
   }
-  if (!parsed.data.CORS_ORIGINS.length) problems.push('CORS_ORIGINS is empty: set it to the frontend URL, e.g. https://optisell.vercel.app');
+  if (!parsed.data.CORS_ORIGINS.length && !parsed.data.CORS_ROOT_DOMAIN) {
+    problems.push('CORS_ORIGINS and CORS_ROOT_DOMAIN are both empty: set CORS_ROOT_DOMAIN=optisell.uz (or list the frontend URLs in CORS_ORIGINS)');
+  }
   if (/CHANGE_ME/.test(parsed.data.ADMIN_PASSWORD)) problems.push('ADMIN_PASSWORD is still the CHANGE_ME placeholder');
   if (parsed.data.PAYMENTS_TEST_MODE) problems.push('PAYMENTS_TEST_MODE=true lets anyone activate a paid plan for free');
   if (problems.length) {
