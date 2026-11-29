@@ -95,26 +95,36 @@ describe('the key of the FIRST request is reused for every retry', () => {
     expect(be.salesOf(user.id)[0].idempotency_key).toBe(rec.key);
   });
 
-  it('sale on credit (not queued): 504 after save, pressing Sell again reuses the key -> one sale', async () => {
+  it('sale on credit (not queued): 504 after save, retry with the SAME sale key -> one sale', async () => {
     const { token, user, p } = await shop();
     const customer = (await be.call('POST', '/customers', { token, body: { name: 'Ali' } })).body.data;
     const debtCart = cart(p, 1, { paymentMethod: 'debt', customerId: customer.id, dueDate: '2026-12-31' });
+    const key = offline.newKey(); // the cart's key (NewSaleModal owns it)
     be.proxy.mode = 'gateway-timeout-after-save';
-    await expect(salesApi.createSale(debtCart, { userId: user.id })).rejects.toBeTruthy();
+    const err = await salesApi.createSale(debtCart, { userId: user.id, idempotencyKey: key }).catch((e) => e);
+    expect(err.ambiguous).toBe(true);
+    expect(err.idempotencyKey).toBe(key);
+    expect(await offline.listSales(user.id)).toHaveLength(0); // credit sales are not queued
     be.proxy.mode = 'pass';
-    const again = await salesApi.createSale(debtCart, { userId: user.id });
-    expect(again.offline).toBe(false);
+    const again = await salesApi.createSale(debtCart, { userId: user.id, idempotencyKey: key });
+    expect(again).toMatchObject({ offline: false, replayedDifferent: false });
     expect(be.salesOf(user.id)).toHaveLength(1);
     expect(again.sale.id).toBe(be.salesOf(user.id)[0].id);
   });
 
-  it('quick one-product sale (product page): retry after a lost answer reuses the key -> one sale', async () => {
+  it('quick one-product sale (product page): unknown outcome is reported, never resubmitted; a new tap is a new sale', async () => {
     const { user, p } = await shop();
     be.proxy.mode = 'lose-response';
-    await expect(salesApi.create({ productId: p.id, quantity: 1 })).rejects.toBeTruthy();
+    const seen = be.proxy.postSalesSeen;
+    const err = await salesApi.create({ productId: p.id, quantity: 1 }).catch((e) => e);
+    expect(err.ambiguous).toBe(true);
+    expect(be.proxy.postSalesSeen - seen).toBe(1); // no automatic second request
+    expect(be.salesOf(user.id)).toHaveLength(1); // it was in fact saved
     be.proxy.mode = 'pass';
-    await salesApi.create({ productId: p.id, quantity: 1 });
-    expect(be.salesOf(user.id)).toHaveLength(1);
+    await salesApi.create({ productId: p.id, quantity: 1 }); // cashier deliberately sells another one
+    const sales = be.salesOf(user.id);
+    expect(sales).toHaveLength(2);
+    expect(new Set(sales.map((s) => s.idempotency_key)).size).toBe(2);
   });
 
   it('a definite answer forgets the key: the next identical sale is a NEW sale', async () => {

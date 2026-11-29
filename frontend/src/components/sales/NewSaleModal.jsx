@@ -11,7 +11,8 @@ import { getErrorMessage } from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../i18n';
 import { hasFeature } from '../../utils/plans';
-import { cacheProducts, cachedProducts, isNetworkError } from '../../utils/offline';
+import { cacheProducts, cachedProducts, isNetworkError, newKey } from '../../utils/offline';
+import { clearAttempt, loadAttempt, saveAttempt } from '../../utils/saleAttempt';
 import { currencyLabel, formatMoney, toDayKey } from '../../utils/format';
 import { haptic } from '../../telegram';
 import { cn } from '../../utils/cn';
@@ -56,13 +57,43 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
   const searchRef = useRef(null);
+  // One Idempotency-Key = one real sale: kept for every retry of this sale, new for a new sale.
+  const attemptRef = useRef(null);
+  const submittingRef = useRef(false); // blocks a 2nd submit before React re-renders the button
+  // Unfinished sale (unknown outcome): restored on reopen / reload until retried or started anew.
+  const [unfinished, setUnfinished] = useState(null);
+  const [notStored, setNotStored] = useState(false);
+  const memoryAttemptRef = useRef(null); // used only when the device storage is unavailable
 
   useEffect(() => {
     if (!open) return;
-    setCart([]); setForm(EMPTY); setQuery(''); setErr(''); setNewCustomer(null);
+    setQuery(''); setErr(''); setNewCustomer(null);
+    const memory = memoryAttemptRef.current?.userId === user?.id ? memoryAttemptRef.current : null;
+    const saved = loadAttempt(user?.id) || memory;
+    if (saved) {
+      setCart(saved.cart);
+      setForm({ ...EMPTY, ...saved.form });
+      attemptRef.current = saved.key;
+      setUnfinished(saved);
+      setNotStored(saved === memory);
+    } else {
+      setCart([]); setForm(EMPTY);
+      attemptRef.current = newKey();
+      setUnfinished(null);
+      setNotStored(false);
+    }
     if (canDebt) customersApi.list().then((r) => setCustomers(r.items)).catch(() => setCustomers([]));
     setTimeout(() => searchRef.current?.focus(), 150);
-  }, [open, canDebt]);
+  }, [open, canDebt, user?.id]);
+
+  /** Explicit "Start a new sale": forget the unfinished one, new key. */
+  const startNew = () => {
+    clearAttempt(user?.id);
+    memoryAttemptRef.current = null;
+    attemptRef.current = newKey();
+    setUnfinished(null); setNotStored(false);
+    setCart([]); setForm(EMPTY); setNewCustomer(null); setErr(''); setQuery('');
+  };
 
   // Opened from a product ("sell this"): start with it in the cart.
   useEffect(() => {
@@ -129,6 +160,7 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
 
   const submit = async (e) => {
     e?.preventDefault();
+    if (submittingRef.current) return undefined; // already sending this sale
     if (!cart.length) return setErr(t('err.chooseProduct'));
     for (const x of cart) {
       const q = Number(x.quantity);
@@ -139,15 +171,23 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
     if (discount > subtotal) return setErr(t('cart.discountTooBig'));
     let customerId = form.customerId;
     if (form.paymentMethod === 'debt' && !customerId && !newCustomer?.name?.trim()) return setErr(t('cart.debtNeedsCustomer'));
+    // Never send this cart with another account's token (account switched in another tab).
+    const tokenOwner = salesApi.sessionUserId();
+    if (tokenOwner && user?.id && tokenOwner !== user.id) return setErr(t('cart.otherAccount'));
 
+    submittingRef.current = true;
     setSaving(true);
+    const key = attemptRef.current || (attemptRef.current = newKey());
     try {
       if (newCustomer?.name?.trim()) {
         const c = await customersApi.create(newCustomer);
         customerId = c.id;
         setCustomers((list) => [...list, c]);
+        // A retry of this sale reuses this customer instead of creating another one.
+        setForm((f) => ({ ...f, customerId: c.id }));
+        setNewCustomer(null);
       }
-      const { sale, offline } = await salesApi.createSale({
+      const { sale, offline, replayedDifferent } = await salesApi.createSale({
         items: cart.map((x) => ({ productId: x.productId, quantity: x.quantity, name: x.name, unitPrice: Number(x.unitPrice) === x.listPrice ? undefined : x.unitPrice })),
         paymentMethod: form.paymentMethod,
         customerId: customerId || undefined,
@@ -157,7 +197,21 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
         discountValue: dv > 0 ? dv : undefined,
         note: form.note,
         expectedTotal: total,
-      }, { userId: user?.id });
+      }, { userId: user?.id, idempotencyKey: key });
+      // Definite: saved on the server, or queued on this device under this key.
+      clearAttempt(user?.id);
+      memoryAttemptRef.current = null;
+      setUnfinished(null); setNotStored(false);
+      if (replayedDifferent) {
+        // The server returned an EARLIER attempt of this key with a different cart: this cart is
+        // not saved. Pressing Sell again records it as a new sale (new key), on purpose.
+        haptic('warning');
+        toast(t('cart.replayedDifferent', { inv: sale.invoiceNo }), { icon: '⚠️', duration: 10000 });
+        onCreated?.(sale, { offline: false });
+        attemptRef.current = newKey();
+        setErr(t('cart.replayedDifferentHint'));
+        return undefined;
+      }
       haptic('success');
       if (offline) toast(t('cart.savedOffline'), { icon: '📴', duration: 5000 });
       else toast.success(t('sales.recorded', { inv: sale.invoiceNo }));
@@ -165,10 +219,23 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
       onClose();
     } catch (e2) {
       haptic('error');
-      setErr(getErrorMessage(e2));
+      if (e2?.ambiguous) {
+        // Unknown outcome and not queued: keep this sale and its key until retried / started anew.
+        const attempt = { userId: user?.id, key, cart, form: { ...form, customerId: customerId || '' } };
+        let stored = false;
+        try { saveAttempt(user?.id, attempt); stored = true; } catch { /* storage unavailable */ }
+        memoryAttemptRef.current = stored ? null : attempt;
+        setUnfinished(attempt);
+        setNotStored(!stored);
+        setErr(t('cart.unknownResult'));
+      } else {
+        setErr(getErrorMessage(e2));
+      }
     } finally {
+      submittingRef.current = false;
       setSaving(false);
     }
+    return undefined;
   };
 
   const cur = currencyLabel();
@@ -183,6 +250,17 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
           <Button type="submit" form="cart-form" loading={saving} disabled={!cart.length}>{t('cart.sell', { sum: formatMoney(total) })}</Button>
         </>}>
         <form id="cart-form" onSubmit={submit} noValidate className="space-y-4">
+          {unfinished && (
+            <div role="alert" data-testid="unfinished-sale" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              <p className="font-semibold">{t('cart.unfinishedTitle')}</p>
+              <p className="mt-0.5 text-xs">{t('cart.unfinishedDesc')}</p>
+              {notStored && <p className="mt-1 text-xs font-semibold text-red-700 dark:text-red-300">{t('cart.unfinishedNotStored')}</p>}
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button size="sm" type="submit" form="cart-form" loading={saving} disabled={!cart.length}>{t('cart.retrySame')}</Button>
+                <Button size="sm" variant="secondary" onClick={startNew} disabled={saving}>{t('cart.startNew')}</Button>
+              </div>
+            </div>
+          )}
           {products.offline && <p className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"><WifiOff className="h-4 w-4" /> {t('offline.banner')}</p>}
 
           {/* search / scan */}
