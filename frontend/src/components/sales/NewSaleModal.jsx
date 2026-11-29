@@ -11,7 +11,9 @@ import { getErrorMessage } from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../i18n';
 import { hasFeature } from '../../utils/plans';
-import { cacheProducts, cachedProducts, isNetworkError } from '../../utils/offline';
+import { cacheProducts, cachedProducts, isAmbiguous, isNetworkError, newKey } from '../../utils/offline';
+import { clearAttempt, loadAttempt, saveAttempt } from '../../utils/saleAttempt';
+import { decideRecovery, findCustomerMatches, makePendingCustomer } from '../../utils/customerRecovery';
 import { currencyLabel, formatMoney, toDayKey } from '../../utils/format';
 import { haptic } from '../../telegram';
 import { cn } from '../../utils/cn';
@@ -56,13 +58,127 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
   const searchRef = useRef(null);
+  // One Idempotency-Key = one real sale: kept for every retry of this sale, new for a new sale.
+  const attemptRef = useRef(null);
+  const submittingRef = useRef(false); // blocks a 2nd submit before React re-renders the button
+  // Unfinished sale (unknown outcome): restored on reopen / reload until retried or started anew.
+  const [unfinished, setUnfinished] = useState(null);
+  const [notStored, setNotStored] = useState(false);
+  const memoryAttemptRef = useRef(null); // used only when the device storage is unavailable
+  // New customer whose create request got no definite answer: looked up before creating again.
+  const pendingCustomerRef = useRef(null);
+  const [customerChoice, setCustomerChoice] = useState(null); // { reason: 'phone' | 'multiple', candidates }
 
   useEffect(() => {
     if (!open) return;
-    setCart([]); setForm(EMPTY); setQuery(''); setErr(''); setNewCustomer(null);
+    setQuery(''); setErr(''); setNewCustomer(null); setCustomerChoice(null);
+    const memory = memoryAttemptRef.current?.userId === user?.id ? memoryAttemptRef.current : null;
+    const saved = loadAttempt(user?.id) || memory;
+    if (saved) {
+      setCart(saved.cart);
+      setForm({ ...EMPTY, ...saved.form });
+      attemptRef.current = saved.key;
+      pendingCustomerRef.current = saved.pendingCustomer || null;
+      if (saved.pendingCustomer) setNewCustomer({ name: saved.pendingCustomer.name, phone: saved.pendingCustomer.phone });
+      setUnfinished(saved);
+      setNotStored(saved === memory);
+    } else {
+      setCart([]); setForm(EMPTY);
+      attemptRef.current = newKey();
+      pendingCustomerRef.current = null;
+      setUnfinished(null);
+      setNotStored(false);
+    }
     if (canDebt) customersApi.list().then((r) => setCustomers(r.items)).catch(() => setCustomers([]));
     setTimeout(() => searchRef.current?.focus(), 150);
-  }, [open, canDebt]);
+  }, [open, canDebt, user?.id]);
+
+  /** Explicit "Start a new sale": forget the unfinished one, new key. */
+  const startNew = () => {
+    clearAttempt(user?.id);
+    memoryAttemptRef.current = null;
+    attemptRef.current = newKey();
+    pendingCustomerRef.current = null;
+    setUnfinished(null); setNotStored(false); setCustomerChoice(null);
+    setCart([]); setForm(EMPTY); setNewCustomer(null); setErr(''); setQuery('');
+  };
+
+  /** Reload the shop's customers (the dropdown list is from when the cart was opened). */
+  const refreshCustomers = async () => {
+    const r = await customersApi.list();
+    setCustomers(r.items);
+    return r.items;
+  };
+
+  /** Use an existing customer for this sale (found again, or confirmed by the cashier). */
+  const adoptCustomer = (c) => {
+    setCustomers((list) => (list.some((x) => x.id === c.id) ? list : [...list, c]));
+    setForm((f) => ({ ...f, customerId: c.id }));
+    setNewCustomer(null);
+    pendingCustomerRef.current = null;
+    setCustomerChoice(null);
+    return c.id;
+  };
+
+  /** Cashier picked one of the candidates. Nothing is sent until they press Sell / Try again. */
+  const chooseCustomer = (c) => {
+    adoptCustomer(c);
+    setErr('');
+    if (unfinished) {
+      try {
+        saveAttempt(user?.id, { key: attemptRef.current, cart, form: { ...form, customerId: c.id }, pendingCustomer: null });
+      } catch { /* the in-memory state is still correct */ }
+    }
+  };
+
+  /**
+   * The customer id for the "new customer" form, never creating a duplicate. Resolves null when
+   * the cashier has to choose first (customerChoice is shown). Throws with `ambiguous` set when the
+   * outcome is unknown (the earlier draft stays pending and is looked up next time).
+   */
+  const resolveNewCustomer = async () => {
+    const draft = { name: newCustomer.name.trim(), phone: String(newCustomer.phone ?? '').trim() };
+    const pending = pendingCustomerRef.current;
+    if (pending) {
+      // An earlier create got no answer: look for it before creating again.
+      let list;
+      try {
+        list = await refreshCustomers();
+      } catch (e) {
+        e.ambiguous = true; // still unknown: never create blindly
+        e.customerStage = true;
+        throw e;
+      }
+      const decision = decideRecovery(list, pending);
+      if (decision.action === 'reuse') return adoptCustomer(decision.customer);
+      if (decision.action === 'choose') {
+        setCustomerChoice({ reason: pending.phone ? 'phone' : 'multiple', candidates: decision.candidates });
+        return null;
+      }
+      // 'create': the earlier request was not saved; create it now (once).
+    }
+    pendingCustomerRef.current = makePendingCustomer(draft, customers); // recorded BEFORE the request
+    try {
+      return adoptCustomer(await customersApi.create(draft));
+    } catch (e) {
+      if (isAmbiguous(e)) {
+        refreshCustomers().catch(() => {});
+        e.ambiguous = true;
+        e.customerStage = true;
+        throw e;
+      }
+      pendingCustomerRef.current = null; // definite answer: nothing was created by this request
+      if (e?.response?.status === 409 && e.response.data?.error?.code === 'DUPLICATE_PHONE') {
+        let list = [];
+        try { list = await refreshCustomers(); } catch { /* offer nothing, show the server message */ }
+        const same = findCustomerMatches(list, { ...draft, startedAt: new Date(0).toISOString(), knownIds: null });
+        if (!same.length) throw e;
+        setCustomerChoice({ reason: 'phone', candidates: same });
+        return null;
+      }
+      throw e; // 400 and other refusals: no lookup needed
+    }
+  };
 
   // Opened from a product ("sell this"): start with it in the cart.
   useEffect(() => {
@@ -129,6 +245,7 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
 
   const submit = async (e) => {
     e?.preventDefault();
+    if (submittingRef.current) return undefined; // already sending this sale
     if (!cart.length) return setErr(t('err.chooseProduct'));
     for (const x of cart) {
       const q = Number(x.quantity);
@@ -139,15 +256,21 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
     if (discount > subtotal) return setErr(t('cart.discountTooBig'));
     let customerId = form.customerId;
     if (form.paymentMethod === 'debt' && !customerId && !newCustomer?.name?.trim()) return setErr(t('cart.debtNeedsCustomer'));
+    // Never send this cart with another account's token (account switched in another tab).
+    const tokenOwner = salesApi.sessionUserId();
+    if (tokenOwner && user?.id && tokenOwner !== user.id) return setErr(t('cart.otherAccount'));
 
+    submittingRef.current = true;
     setSaving(true);
+    const key = attemptRef.current || (attemptRef.current = newKey());
     try {
       if (newCustomer?.name?.trim()) {
-        const c = await customersApi.create(newCustomer);
-        customerId = c.id;
-        setCustomers((list) => [...list, c]);
+        // A retry of this sale reuses this customer instead of creating another one.
+        const id = await resolveNewCustomer();
+        if (!id) { setErr(''); return undefined; } // cashier chooses first (nothing sent)
+        customerId = id;
       }
-      const { sale, offline } = await salesApi.createSale({
+      const { sale, offline, replayedDifferent } = await salesApi.createSale({
         items: cart.map((x) => ({ productId: x.productId, quantity: x.quantity, name: x.name, unitPrice: Number(x.unitPrice) === x.listPrice ? undefined : x.unitPrice })),
         paymentMethod: form.paymentMethod,
         customerId: customerId || undefined,
@@ -157,7 +280,21 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
         discountValue: dv > 0 ? dv : undefined,
         note: form.note,
         expectedTotal: total,
-      }, { userId: user?.id });
+      }, { userId: user?.id, idempotencyKey: key });
+      // Definite: saved on the server, or queued on this device under this key.
+      clearAttempt(user?.id);
+      memoryAttemptRef.current = null;
+      setUnfinished(null); setNotStored(false);
+      if (replayedDifferent) {
+        // The server returned an EARLIER attempt of this key with a different cart: this cart is
+        // not saved. Pressing Sell again records it as a new sale (new key), on purpose.
+        haptic('warning');
+        toast(t('cart.replayedDifferent', { inv: sale.invoiceNo }), { icon: '⚠️', duration: 10000 });
+        onCreated?.(sale, { offline: false });
+        attemptRef.current = newKey();
+        setErr(t('cart.replayedDifferentHint'));
+        return undefined;
+      }
       haptic('success');
       if (offline) toast(t('cart.savedOffline'), { icon: '📴', duration: 5000 });
       else toast.success(t('sales.recorded', { inv: sale.invoiceNo }));
@@ -165,10 +302,23 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
       onClose();
     } catch (e2) {
       haptic('error');
-      setErr(getErrorMessage(e2));
+      if (e2?.ambiguous) {
+        // Unknown outcome and not queued: keep this sale and its key until retried / started anew.
+        const attempt = { userId: user?.id, key, cart, form: { ...form, customerId: customerId || '' }, pendingCustomer: pendingCustomerRef.current };
+        let stored = false;
+        try { saveAttempt(user?.id, attempt); stored = true; } catch { /* storage unavailable */ }
+        memoryAttemptRef.current = stored ? null : attempt;
+        setUnfinished(attempt);
+        setNotStored(!stored);
+        setErr(t(e2.customerStage ? 'cart.customerUnknown' : 'cart.unknownResult'));
+      } else {
+        setErr(getErrorMessage(e2));
+      }
     } finally {
+      submittingRef.current = false;
       setSaving(false);
     }
+    return undefined;
   };
 
   const cur = currencyLabel();
@@ -183,6 +333,17 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
           <Button type="submit" form="cart-form" loading={saving} disabled={!cart.length}>{t('cart.sell', { sum: formatMoney(total) })}</Button>
         </>}>
         <form id="cart-form" onSubmit={submit} noValidate className="space-y-4">
+          {unfinished && (
+            <div role="alert" data-testid="unfinished-sale" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              <p className="font-semibold">{t('cart.unfinishedTitle')}</p>
+              <p className="mt-0.5 text-xs">{t('cart.unfinishedDesc')}</p>
+              {notStored && <p className="mt-1 text-xs font-semibold text-red-700 dark:text-red-300">{t('cart.unfinishedNotStored')}</p>}
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button size="sm" type="submit" form="cart-form" loading={saving} disabled={!cart.length}>{t('cart.retrySame')}</Button>
+                <Button size="sm" variant="secondary" onClick={startNew} disabled={saving}>{t('cart.startNew')}</Button>
+              </div>
+            </div>
+          )}
           {products.offline && <p className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"><WifiOff className="h-4 w-4" /> {t('offline.banner')}</p>}
 
           {/* search / scan */}
@@ -276,9 +437,24 @@ export default function NewSaleModal({ open, onClose, onCreated, initialProductI
               <div className={cn(debt ? '' : 'sm:col-span-2')}>
                 {newCustomer ? (
                   <div className="grid grid-cols-2 gap-2">
-                    <Input label={t('cust.name')} value={newCustomer.name} onChange={(e) => setNewCustomer((c) => ({ ...c, name: e.target.value }))} autoFocus />
-                    <Input label={t('field.phone')} type="tel" placeholder="+998 90 123 45 67" value={newCustomer.phone} onChange={(e) => setNewCustomer((c) => ({ ...c, phone: e.target.value }))} />
-                    <button type="button" className="col-span-2 text-left text-xs text-zinc-500 hover:underline" onClick={() => setNewCustomer(null)}>{t('common.cancel')}</button>
+                    <Input id="new-customer-name" label={t('cust.name')} value={newCustomer.name} onChange={(e) => setNewCustomer((c) => ({ ...c, name: e.target.value }))} autoFocus />
+                    <Input id="new-customer-phone" label={t('field.phone')} type="tel" placeholder="+998 90 123 45 67" value={newCustomer.phone} onChange={(e) => setNewCustomer((c) => ({ ...c, phone: e.target.value }))} />
+                    {customerChoice && (
+                      <div role="group" aria-labelledby="customer-choice-title" data-testid="customer-choice" className="col-span-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                        <p id="customer-choice-title" className="mb-1.5 font-medium">{t(customerChoice.reason === 'phone' ? 'cust.duplicatePhone' : 'cust.chooseMatch')}</p>
+                        <ul className="space-y-1">
+                          {customerChoice.candidates.map((c) => (
+                            <li key={c.id}>
+                              <button type="button" onClick={() => chooseCustomer(c)}
+                                className="w-full rounded-md border border-amber-300 bg-white px-2 py-1.5 text-left text-zinc-900 hover:border-brand-500 dark:border-amber-500/30 dark:bg-zinc-900 dark:text-zinc-100">
+                                {t('cust.useThis', { name: c.name })}{c.phone ? ` · ${c.phone}` : ''}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    <button type="button" className="col-span-2 text-left text-xs text-zinc-500 hover:underline" onClick={() => { setNewCustomer(null); setCustomerChoice(null); pendingCustomerRef.current = null; }}>{t('common.cancel')}</button>
                   </div>
                 ) : (
                   <Select label={t('cart.customer')} value={form.customerId} onChange={(e) => {
