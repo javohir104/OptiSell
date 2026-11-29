@@ -7,6 +7,7 @@ import routes from './routes/index.js';
 import { apiLimiter } from './middleware/rateLimiters.js';
 import { notFound } from './middleware/notFound.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { durableWrites } from './middleware/durableWrites.js';
 
 export function createApp() {
   const app = express();
