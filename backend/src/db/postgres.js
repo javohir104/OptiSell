@@ -24,6 +24,17 @@ let getRows = () => [];
 
 export const pgEnabled = () => pool !== null;
 
+export async function pingPg() {
+  if (!pool) return { enabled: false, ok: true, latency_ms: 0 };
+  const start = Date.now();
+  try {
+    await pool.query('SELECT 1');
+    return { enabled: true, ok: true, latency_ms: Date.now() - start };
+  } catch (err) {
+    return { enabled: true, ok: false, latency_ms: Date.now() - start, error: err.message };
+  }
+}
+
 function sslFor(url) {
   // Hosted Postgres (Neon, Supabase, Render) needs TLS; a local server usually does not.
   if (/sslmode=disable/.test(url) || /@(localhost|127\.0\.0\.1)[:/]/.test(url)) return false;

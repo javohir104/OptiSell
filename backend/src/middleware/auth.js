@@ -51,7 +51,7 @@ export async function requireAuth(req, res, next) {
   const actor = findUser(tokenSubject(req));
   if (!actor) throw AppError.unauthorized('Invalid access token');
   const owner = ownerOf(actor);
-  if (!owner || actor.is_active === false) {
+  if (!owner || actor.is_active === false || owner.is_active === false) {
     throw new AppError(401, 'ACCOUNT_DISABLED', 'This account has been disabled');
   }
   if (isStaff(actor) && !hasFeature(owner, 'staff')) {

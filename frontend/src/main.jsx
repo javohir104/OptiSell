@@ -7,8 +7,10 @@ import { AuthProvider } from './context/AuthContext';
 import { I18nProvider } from './i18n';
 import { initTelegram } from './telegram';
 import { captureReferral } from './api/bonus.api';
+import { SentryErrorBoundary, initSentry } from './utils/sentry';
 import './index.css';
 
+initSentry();
 initTelegram();
 captureReferral();
 
@@ -22,14 +24,16 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <BrowserRouter>
-      <I18nProvider>
-        <ThemeProvider>
-          <AuthProvider>
-            <App />
-          </AuthProvider>
-        </ThemeProvider>
-      </I18nProvider>
-    </BrowserRouter>
+    <SentryErrorBoundary>
+      <BrowserRouter>
+        <I18nProvider>
+          <ThemeProvider>
+            <AuthProvider>
+              <App />
+            </AuthProvider>
+          </ThemeProvider>
+        </I18nProvider>
+      </BrowserRouter>
+    </SentryErrorBoundary>
   </React.StrictMode>
 );

@@ -1,6 +1,7 @@
 import { ZodError } from 'zod';
 import { AppError } from '../utils/AppError.js';
 import { env } from '../config/env.js';
+import { captureException } from '../config/sentry.js';
 
 /** Known error -> AppError, or null for unexpected errors. */
 export function normalize(err) {
@@ -31,6 +32,7 @@ export function errorHandler(err, req, res, next) {
   if (!appErr) {
     // Unexpected error: log full details server-side, never leak internals to the client.
     console.error(`[${req.method} ${req.originalUrl}]`, err);
+    captureException(err, { req, tags: { error_type: 'unhandled' } });
     return res.status(500).json({
       success: false,
       error: {
@@ -43,6 +45,7 @@ export function errorHandler(err, req, res, next) {
 
   if (appErr.statusCode >= 500) {
     console.error(`[${req.method} ${req.originalUrl}] ${appErr.code}: ${err.message}`);
+    captureException(err, { req, tags: { error_code: appErr.code } });
   }
 
   const error = { code: appErr.code, message: appErr.message };

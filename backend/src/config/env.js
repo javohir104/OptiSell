@@ -106,6 +106,14 @@ const envSchema = z.object({
   TELEGRAM_LINK_SECRET: z.string().trim().default(''),
   // Local hour (APP_TIMEZONE) when the daily report is sent.
   DAILY_REPORT_HOUR: z.coerce.number().int().min(0).max(23).default(21),
+
+  // --- Monitoring: Sentry & Uptime ---
+  SENTRY_DSN: z.string().trim().default(''),
+  SENTRY_ENVIRONMENT: z.string().trim().default(''),
+  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.1),
+  UPTIME_CHECK_INTERVAL_MINUTES: z.coerce.number().min(1).max(60).default(5),
+  UPTIME_ALERT_WEBHOOK_URL: z.string().trim().default(''),
+  ADMIN_TELEGRAM_CHAT_ID: z.string().trim().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);
