@@ -62,7 +62,8 @@ function findOrder(merchantTransId) {
 export async function handleClick(body, expectedAction) {
   const b = body ?? {};
   const reply = ([error, error_note], extra = {}) => ({
-    click_trans_id: b.click_trans_id,
+    // Click's ids are numbers; the form body makes them strings.
+    click_trans_id: /^\d{1,15}$/.test(String(b.click_trans_id ?? '')) ? Number(b.click_trans_id) : b.click_trans_id,
     merchant_trans_id: b.merchant_trans_id,
     ...extra,
     error,
@@ -79,7 +80,9 @@ export async function handleClick(body, expectedAction) {
 
   const order = findOrder(b.merchant_trans_id);
   if (!order) return reply(ERR.ORDER);
-  if (Math.abs(Number(b.amount) - Number(order.amount)) > 0.01) return reply(ERR.AMOUNT);
+  // Exact to the tiyin: 98999.99 for a 99000.00 order is a wrong amount.
+  const tiyin = (v) => Math.round(Number(v) * 100);
+  if (!/^\d+(\.\d{1,2})?$/.test(String(b.amount)) || tiyin(b.amount) !== tiyin(order.amount)) return reply(ERR.AMOUNT);
 
   const ids = { merchant_prepare_id: Number(order.order_no) };
 
@@ -92,7 +95,8 @@ export async function handleClick(body, expectedAction) {
 
   // complete
   if (String(b.merchant_prepare_id) !== String(order.order_no)) return reply(ERR.TXN);
-  if (order.provider_txn_id && order.provider_txn_id !== String(b.click_trans_id)) return reply(ERR.TXN);
+  // Complete is only valid for the transaction that passed Prepare.
+  if (order.provider_txn_id !== String(b.click_trans_id)) return reply(ERR.TXN);
   const confirm = { merchant_confirm_id: Number(order.order_no) };
   if (order.status === 'paid') return reply(ERR.PAID, confirm);
   if (order.status === 'cancelled') return reply(ERR.CANCELLED, confirm);

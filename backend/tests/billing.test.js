@@ -144,8 +144,8 @@ describe('Payme merchant API', () => {
     const txn = `payme-${payment.order_no}`;
     const created = await rpc('CreateTransaction', { id: txn, time: Date.now(), amount, account });
     assert.equal(created.body.result.state, 1);
-    // A second transaction for the same order is refused.
-    assert.equal((await rpc('CreateTransaction', { id: `${txn}-2`, time: Date.now(), amount, account })).body.error.code, -31051);
+    // A second transaction for the same order is refused (Payme sandbox expects -31008 here).
+    assert.equal((await rpc('CreateTransaction', { id: `${txn}-2`, time: Date.now(), amount, account })).body.error.code, -31008);
 
     const performed = await rpc('PerformTransaction', { id: txn });
     assert.equal(performed.body.result.state, 2);
@@ -154,10 +154,12 @@ describe('Payme merchant API', () => {
 
     const check = await rpc('CheckTransaction', { id: txn });
     assert.equal(check.body.result.state, 2);
-    assert.equal((await rpc('CancelTransaction', { id: txn, reason: 5 })).body.error.code, -31007);
 
     const sub = await api('GET', '/api/billing/subscription', { token });
     assert.equal(sub.body.data.plan, 'max');
+
+    // Cancelling a performed transaction is a refund (Payme sandbox scenario 2): state -2.
+    assert.equal((await rpc('CancelTransaction', { id: txn, reason: 5 })).body.result.state, -2);
   });
 
   it('cancelling before perform leaves the plan unchanged', async () => {

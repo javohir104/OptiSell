@@ -18,6 +18,7 @@ import supplierRoutes from './supplier.routes.js';
 import staffRoutes from './staff.routes.js';
 import bonusRoutes from './bonus.routes.js';
 import shopRoutes from './shop.routes.js';
+import publicRoutes from './public.routes.js';
 import { botRoutes, telegramRoutes } from './telegram.routes.js';
 
 const router = Router();
@@ -29,6 +30,7 @@ router.use('/billing', billingRoutes); // /plans is public, the rest checks the 
 router.use('/payments', paymentRoutes); // Click / Payme callbacks
 router.use('/track', trackRoutes); // page views for the admin panel statistics
 router.use('/telegram/bot', botRoutes); // called by the OptiSell bot with the shared secret
+router.use('/public', publicRoutes); // shop pages by slug: catalog, price, in stock (no sign-in)
 
 // Admin panel: own login, admin-only tokens, role re-checked on every request.
 router.use('/admin', adminRoutes);

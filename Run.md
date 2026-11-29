@@ -8,7 +8,7 @@ Loyiha 3 qismdan iborat:
 | `frontend/` | Sayt (React + Vite) | 5173 |
 | `telegram-bot/` | Saytni Telegram Mini App sifatida ochadigan bot (ixtiyoriy) | — |
 
-Ma'lumotlar bazasi (PostgreSQL, Supabase, MongoDB) **kerak emas**. Hammasi JSON fayllarda saqlanadi.
+Lokal ishlash uchun ma'lumotlar bazasi **kerak emas**: hammasi JSON fayllarda saqlanadi. Serverda (Render) esa PostgreSQL kerak (pastda qarang).
 
 ---
 
@@ -146,6 +146,20 @@ npm test
 
 Testlar ma'lumotlarni faqat xotirada saqlaydi, `backend/data` ga tegmaydi.
 
+Haqiqiy PostgreSQL bilan (o'zi vaqtinchalik Postgres yoqadi): `npm run test:pg`.
+
+## 8.1. Do'kon manzili (slug) va ochiq katalog
+
+- Egasi do'kon manzilini tanlaydi: `GET /api/profile/shop-slug/check?slug=nonuyi` (bandmi?), `PUT /api/profile/shop-slug`
+  `{ "slug": "nonuyi" }`, `DELETE /api/profile/shop-slug`. Qoidalar: 3–30 belgi, `a-z 0-9 -`, `admin/app/www/api` va
+  boshqa tizim nomlari taqiqlangan (`backend/src/services/slug.service.js`).
+- Ochiq API (kirishsiz): `GET /api/public/shops/nonuyi`. Do'kon nomi, manzili, kategoriyalar, mahsulot nomi, narxi va
+  "bor/yo'q" ko'rinadi. Tannarx, aniq miqdor, SKU va shtrix-kod **ko'rinmaydi**.
+
+## 8.2. To'lovlar (Click, Payme)
+
+Sandbox sinovi, callback manzillari va merchant hujjatlari ro'yxati: `backend/docs/PAYMENTS.md`.
+
 ## 9. Telegram bot
 
 `telegram-bot/.env` ga `BOT_TOKEN` (@BotFather'dan) yozing, keyin:
@@ -243,6 +257,10 @@ fayllar (foydalanuvchilar, sotuvlar...) har push'dan keyin yo'qolardi. Endi back
    `https://<backend>/api/health` da `"storage":"postgres"` ko'rinadi.
 
 Shundan keyin push / redeploy qilsangiz ham foydalanuvchilar va hamma ma'lumot joyida qoladi.
+
+Ma'lumotlar oddiy jadvallarda (users, products, sales, sale_items, ...) saqlanadi, sxema migratsiyalar bilan yangilanadi.
+Eski versiyadagi `optisell_rows` jadvali birinchi ishga tushishda avtomatik ko'chiriladi. Batafsil: `backend/docs/DATABASE.md`.
+Render'da instance soni **1** bo'lishi kerak.
 
 Kompyuteringizdagi ma'lumotlarni (backend/data) shu bazaga ko'chirish (bir marta):
 ```bash
