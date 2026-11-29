@@ -52,6 +52,18 @@ function forgetKey(fp) {
   if (map[fp]) { delete map[fp]; writeKeys(map); }
 }
 
+/*
+ * The same sale submitted again while the first request is still running (double tap, Enter
+ * repeat) joins that request instead of starting a second one with a new key.
+ */
+const inFlight = new Map();
+function single(id, run) {
+  if (inFlight.has(id)) return inFlight.get(id);
+  const p = run().finally(() => inFlight.delete(id));
+  inFlight.set(id, p);
+  return p;
+}
+
 /** POST a sale with a key fixed before the first request; ambiguous answers keep the key. */
 async function postOnce(body, userId) {
   const fp = fingerprint(userId ?? sessionUserId(), body);
@@ -90,6 +102,29 @@ function saleBody({ items, paymentMethod, customerId, customerName, dueDate, dis
   return body;
 }
 
+async function createCartSale(cart, body, userId) {
+  const soldAt = new Date().toISOString(); // the moment "Sell" was pressed
+  try {
+    return { sale: toSale(await postOnce(body, userId)), offline: false };
+  } catch (err) {
+    // Sales on credit are not queued (as before); their key is remembered for the next press.
+    if (!isAmbiguous(err) || body.payment_method === 'debt' || !userId) throw err;
+    // Throws if the device cannot store it: the cashier then sees an error, never "saved".
+    await queueSale({
+      userId,
+      key: err.idempotencyKey,
+      body: { ...body, sold_at: soldAt },
+      soldAt,
+      total: cart.expectedTotal,
+      label: cart.items.map((it) => it.name).join(', '),
+      lines: cart.items.map((it) => ({ productId: it.productId, name: it.name, quantity: Number(it.quantity) })),
+    });
+    forgetKey(err.saleFingerprint);
+    reduceCachedStock(userId, body.items);
+    return { sale: null, offline: true };
+  }
+}
+
 const real = {
   /** One row per sale line (used by the dashboard, forecast and product pages). */
   list: async ({ from, to, productId } = {}) => {
@@ -104,37 +139,18 @@ const real = {
   get: (id) => api.get(`/sales/${String(id).split(':')[0]}`).then(unwrap).then((s) => toSaleRows(s)[0]),
   getSale: (id) => api.get(`/sales/${id}`).then(unwrap).then(toSale),
   /** Quick one-product sale (product page). */
-  create: async ({ productId, quantity, unitPrice, customer, paymentMethod }) => {
-    const sale = await postOnce(saleBody({ items: [{ productId, quantity, unitPrice }], paymentMethod, customerName: customer }));
-    return toSaleRows(sale)[0];
+  create: ({ productId, quantity, unitPrice, customer, paymentMethod }) => {
+    const body = saleBody({ items: [{ productId, quantity, unitPrice }], paymentMethod, customerName: customer });
+    return single(`quick|${fingerprint(sessionUserId(), body)}`, async () => toSaleRows(await postOnce(body))[0]);
   },
   /**
    * Cart sale. When the answer is ambiguous (no internet, timeout, 5xx) the sale is queued on this
    * device under the SAME Idempotency-Key and with sold_at = now, sent later, and
    * `{ sale: null, offline: true }` is returned instead of the saved sale.
    */
-  createSale: async (cart, { userId } = {}) => {
+  createSale: (cart, { userId } = {}) => {
     const body = saleBody(cart);
-    const soldAt = new Date().toISOString(); // the moment "Sell" was pressed
-    try {
-      return { sale: toSale(await postOnce(body, userId)), offline: false };
-    } catch (err) {
-      // Sales on credit are not queued (as before); their key is remembered for the next press.
-      if (!isAmbiguous(err) || body.payment_method === 'debt' || !userId) throw err;
-      // Throws if the device cannot store it: the cashier then sees an error, never "saved".
-      await queueSale({
-        userId,
-        key: err.idempotencyKey,
-        body: { ...body, sold_at: soldAt },
-        soldAt,
-        total: cart.expectedTotal,
-        label: cart.items.map((it) => it.name).join(', '),
-        lines: cart.items.map((it) => ({ productId: it.productId, name: it.name, quantity: Number(it.quantity) })),
-      });
-      forgetKey(err.saleFingerprint);
-      reduceCachedStock(userId, body.items);
-      return { sale: null, offline: true };
-    }
+    return single(`cart|${fingerprint(userId ?? sessionUserId(), body)}`, () => createCartSale(cart, body, userId));
   },
   /** Send a queued offline sale with its own (original) key. Resolves with the saved sale. */
   postQueued: (body, key) => postSale(body, key),

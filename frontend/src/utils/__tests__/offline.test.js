@@ -115,10 +115,26 @@ describe('synced only after a successful server answer', () => {
     expect(rec.syncedAt).toBeTruthy();
   });
 
-  it('a 2xx without a sale is not a confirmation', async () => {
-    await queued();
-    await syncQueue('u1', vi.fn().mockResolvedValue(undefined));
-    expect((await record('key-00000001')).status).toBe(STATUS.PENDING);
+  it('a 2xx without a valid sale id is not a confirmation', async () => {
+    for (const answer of [undefined, null, {}, { id: '' }, { id: '   ' }, { id: 123 }, { success: true, data: null }]) {
+      globalThis.indexedDB = new IDBFactory();
+      resetOfflineStoreForTests();
+      await queued();
+      await syncQueue('u1', vi.fn().mockResolvedValue(answer), { force: true });
+      const rec = await record('key-00000001');
+      expect(rec.status, JSON.stringify(answer)).toBe(STATUS.PENDING);
+      expect(rec.serverSale).toBeNull();
+    }
+  });
+
+  it('every synced record carries the server sale id', async () => {
+    await queued('key-00000001');
+    await queued('key-00000002');
+    await syncQueue('u1', vi.fn().mockResolvedValueOnce(sale('a1')).mockResolvedValueOnce(sale('a2')));
+    for (const r of await listSales('u1', [STATUS.SYNCED])) {
+      expect(typeof r.serverSale.id).toBe('string');
+      expect(r.serverSale.id.length).toBeGreaterThan(0);
+    }
   });
 
   it('a sale is never marked synced while the request is still running', async () => {
@@ -165,6 +181,11 @@ describe('409 stock conflict', () => {
     await expect(reduceSale('u1', 'key-00000001', { p9: 1 })).rejects.toThrow(/added/);
     await expect(reduceSale('u1', 'key-00000001', { p1: 0, p2: 0 })).rejects.toThrow(/discard/);
     await expect(reduceSale('u1', 'key-00000001', { p1: -1 })).rejects.toThrow(/Invalid/);
+    for (const bad of ['', null, undefined, true, 'abc', NaN, Infinity]) {
+      await expect(reduceSale('u1', 'key-00000001', { p1: bad }), String(bad)).rejects.toThrow(/Invalid|lowered/);
+    }
+    await expect(reduceSale('u1', 'key-00000001', { p1: 3.5 })).rejects.toThrow(/lowered/);
+    expect((await record('key-00000001')).body.items).toEqual(body().items); // all refused: untouched
 
     await reduceSale('u1', 'key-00000001', { p1: 1, p2: 0 });
     const rec = await record('key-00000001');

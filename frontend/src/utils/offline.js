@@ -235,7 +235,7 @@ export function syncQueue(userId, post, { force = false, sessionUserId = null } 
         result.paused = kind === 'auth' ? 'auth' : 'retry';
         break;
       }
-      if (!saved || !saved.id) {
+      if (!saved || typeof saved.id !== 'string' || !saved.id.trim()) {
         // A 2xx without a sale is not a confirmation: keep it pending.
         await store.put({ ...attempt, status: STATUS.PENDING, lastError: { code: 'NO_SALE_IN_ANSWER', message: 'Server answer had no sale' }, nextAttemptAt: Date.now() + backoff(attempt.attempts) });
         result.paused = 'retry';
@@ -283,7 +283,11 @@ export async function reduceSale(userId, key, quantities) {
   if (rec.lastError?.reason !== 'stock') throw new Error('Only a sale refused for stock can be edited');
   const items = [];
   for (const it of rec.body.items) {
-    const q = Object.prototype.hasOwnProperty.call(quantities, it.product_id) ? Number(quantities[it.product_id]) : it.quantity;
+    const given = Object.prototype.hasOwnProperty.call(quantities, it.product_id);
+    const raw = given ? quantities[it.product_id] : it.quantity;
+    // An empty / missing value is an error, never a silent "remove this line".
+    if (raw === '' || raw === null || raw === undefined || typeof raw === 'boolean') throw new Error('Invalid quantity');
+    const q = Number(raw);
     if (!Number.isFinite(q) || q < 0) throw new Error('Invalid quantity');
     if (q > it.quantity) throw new Error('A quantity can only be lowered');
     if (q > 0) items.push({ ...it, quantity: q });
