@@ -30,16 +30,14 @@ export async function promptInstall() {
   return outcome;
 }
 
-/** Activate the downloaded version and reload once it controls the page. */
+let updating = false;
+
+/** Activate the downloaded version and reload once it controls the page (once, even on double click). */
 export function applyUpdate() {
   const worker = state.waitingWorker;
-  if (!worker) return;
-  let reloading = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloading) return;
-    reloading = true;
-    window.location.reload();
-  });
+  if (!worker || updating) return;
+  updating = true;
+  navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload(), { once: true });
   worker.postMessage({ type: 'SKIP_WAITING' });
 }
 
