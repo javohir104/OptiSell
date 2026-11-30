@@ -5,6 +5,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { ACTIVE_SHOP, BONUS } from '../config/bonus.js';
+import { isDemoProduct } from '../utils/demo.js';
 import { effectivePlan } from '../config/plans.js';
 import { db, insert, now, update } from '../db/store.js';
 import { AppError } from '../utils/AppError.js';
@@ -49,7 +50,8 @@ export function referrerFor(code) {
 /* ------------------------------------------------------------------ rewards */
 
 function shopIsActive(user) {
-  const products = db.products.filter((p) => p.user_id === user.id && p.is_active).length;
+  // Onboarding demo products do not count: one click must not make a shop "real".
+  const products = db.products.filter((p) => p.user_id === user.id && p.is_active && !isDemoProduct(p)).length;
   const sales = db.sales.filter((s) => s.user_id === user.id && s.status === 'completed').length;
   return Boolean(user.business_name?.trim()) && products >= ACTIVE_SHOP.products && sales >= ACTIVE_SHOP.sales;
 }

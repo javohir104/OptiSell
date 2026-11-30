@@ -1,5 +1,5 @@
-import { Suspense, lazy } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Suspense, lazy, useEffect, useLayoutEffect } from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import AppLayout from './components/layout/AppLayout';
 import ProtectedRoute, { AdminRoute, GuestRoute, RootRoute } from './components/layout/ProtectedRoute';
@@ -19,6 +19,9 @@ import AdminLayout from './components/layout/AdminLayout';
 import ExternalRedirect from './components/layout/ExternalRedirect';
 import PublicShopPage from './pages/PublicShopPage';
 import { SITE, currentSite } from './utils/host';
+import { setNoIndex } from './utils/seo';
+import { initAnalytics, trackPageView } from './utils/analytics';
+import { LEGAL_PATHS } from './legal/paths';
 
 // App pages are code-split so the login screen loads fast and charts load on demand.
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
@@ -42,6 +45,7 @@ const ContestPage = lazy(() => import('./pages/ContestPage'));
 const ShopsMapPage = lazy(() => import('./pages/ShopsMapPage'));
 const ShopCatalogPage = lazy(() => import('./pages/ShopCatalogPage'));
 const LandingPage = lazy(() => import('./pages/LandingPage'));
+const LegalPage = lazy(() => import('./pages/LegalPage'));
 // Admin panel: only for role 'admin' (menu item + route); every request is checked on the backend.
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 
@@ -59,6 +63,7 @@ function PageFallback() {
 export default function App() {
   const { isDark } = useTheme();
   usePageTracking();
+  usePublicSiteSetup();
   return (
     <>
       <Splash />
@@ -85,6 +90,25 @@ export default function App() {
 
 // Decided once per page load from the hostname (see utils/host.js).
 const SITE_NOW = currentSite();
+const PUBLIC_PATHS = new Set(['/', '/ru', ...Object.values(LEGAL_PATHS)]);
+
+/**
+ * Public pages (landing, /ru, legal) get web analytics; the app's own pages never do.
+ * app., admin. and shop subdomains are kept out of search results.
+ */
+function usePublicSiteSetup() {
+  const { pathname, search } = useLocation();
+  const kind = SITE_NOW.kind;
+  const publicPage = (kind === SITE.LANDING || kind === SITE.ALL) && PUBLIC_PATHS.has(pathname);
+  useEffect(() => {
+    if (kind === SITE.APP || kind === SITE.ADMIN || kind === SITE.SHOP) setNoIndex();
+  }, [kind]);
+  useEffect(() => {
+    if (!publicPage) return;
+    initAnalytics();
+    trackPageView(`${pathname}${search}`);
+  }, [publicPage, pathname, search]);
+}
 
 function siteRoutes({ kind, slug }) {
   switch (kind) {
@@ -106,9 +130,36 @@ function landingRoutes() {
   return (
     <>
       <Route path="/" element={<Suspense fallback={null}><LandingPage /></Suspense>} />
+      {publicRoutes()}
       <Route path="*" element={<ExternalRedirect site={SITE.APP} />} />
     </>
   );
+}
+
+/** Public, indexable pages of the root domain: /ru landing and the legal documents. */
+function publicRoutes() {
+  return (
+    <>
+      <Route path="/ru" element={<Suspense fallback={null}><LandingIn lang="ru" /></Suspense>} />
+      {Object.entries(LEGAL_PATHS).map(([doc, path]) => (
+        <Route key={doc} path={path} element={<Suspense fallback={null}><LegalPage doc={doc} /></Suspense>} />
+      ))}
+    </>
+  );
+}
+
+/** Same pages on app.optisell.uz: they live on the root domain. */
+function publicRedirects() {
+  return ['/ru', ...Object.values(LEGAL_PATHS)].map((path) => (
+    <Route key={path} path={path} element={<ExternalRedirect site={SITE.LANDING} />} />
+  ));
+}
+
+/** The landing page in a fixed language (/ru), for search engines and shared links. */
+function LandingIn({ lang }) {
+  const { lang: current, setLang } = useI18n();
+  useLayoutEffect(() => { if (current !== lang) setLang(lang); }, [current, lang, setLang]);
+  return current === lang ? <LandingPage /> : null;
 }
 
 /** admin.optisell.uz: sign-in and the admin panel, nothing else. */
@@ -148,6 +199,7 @@ function appRoutes({ onlyApp }) {
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       </Route>
       {onlyApp && <Route path="/admin" element={<ExternalRedirect site={SITE.ADMIN} />} />}
+      {onlyApp ? publicRedirects() : publicRoutes()}
       <Route element={<ProtectedRoute />}>
         <Route element={<AppLayout fallback={<PageFallback />} />}>
           {/* Sellers (staff): sales, nasiya and their profile. */}

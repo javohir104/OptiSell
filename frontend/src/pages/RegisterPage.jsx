@@ -8,6 +8,8 @@ import { useI18n } from '../i18n';
 import { getErrorMessage } from '../api/axios';
 import GoogleButton, { OrDivider } from '../components/auth/GoogleButton';
 import { playWelcome } from '../utils/welcome';
+import { publicUrl } from '../utils/host';
+import { LEGAL_PATHS } from '../legal/paths';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -94,6 +96,14 @@ export default function RegisterPage() {
         {serverError && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400" role="alert">{serverError}</p>}
         <Button type="submit" className="h-10 w-full" loading={submitting}>{t('reg.submit')}</Button>
       </form>
+      {/* Signing up (email or Google) accepts the public offer: shown under both buttons. */}
+      <p className="mt-4 text-center text-xs leading-relaxed text-zinc-500">
+        {t('reg.consent1')}{' '}
+        <a href={publicUrl(LEGAL_PATHS.oferta)} target="_blank" rel="noopener" className="underline hover:text-zinc-800 dark:hover:text-zinc-200">{t('reg.consentOferta')}</a>
+        {t('reg.consentAnd')}
+        <a href={publicUrl(LEGAL_PATHS.privacy)} target="_blank" rel="noopener" className="underline hover:text-zinc-800 dark:hover:text-zinc-200">{t('reg.consentPrivacy')}</a>
+        {t('reg.consent2')}
+      </p>
     </AuthShell>
   );
 }
