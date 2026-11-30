@@ -9,7 +9,7 @@ process.env.ADMIN_PASSWORD = ADMIN_PASSWORD;
 process.env.PAYMENTS_TEST_MODE = 'true';
 process.env.PAYMENTS_ENABLED = 'true';
 
-const { api, db, registerUser, startServer, stopServer } = await import('./helpers.js');
+const { api, db, registerUser, startServer, stopServer, PASSWORD } = await import('./helpers.js');
 const { ensureEnvAdmin } = await import('../src/services/adminAuth.service.js');
 
 let adminToken;
@@ -142,5 +142,163 @@ describe('admin statistics', () => {
     assert.equal(res.status, 202);
     assert.equal(res.body.data.recorded, true);
     assert.equal(db().page_views.find((v) => v.visitor_id === visitor).path, '/dashboard');
+  });
+});
+
+describe('superadmin shop management, MRR, monitoring and backups', () => {
+  it('blocks and unblocks a shop owner and their staff, writing audit logs', async () => {
+    const { token: ownerToken, user: owner, email } = await registerUser({ business_name: 'Baraka Market' });
+    // Upgrade owner to max so they can create a staff seller
+    const up = await api('POST', `/api/admin/users/${owner.id}/plan`, {
+      token: adminToken,
+      body: { plan: 'max', months: 1, note: 'Test max' },
+    });
+    assert.equal(up.status, 200);
+    assert.equal(up.body.data.plan, 'max');
+
+    const staffEmail = `staff_${randomUUID().slice(0, 8)}@test.com`;
+    const staffRes = await api('POST', '/api/staff', {
+      token: ownerToken,
+      body: { email: staffEmail, password: PASSWORD, full_name: 'Sotuvchi Ali' },
+    });
+    assert.equal(staffRes.status, 201, JSON.stringify(staffRes.body));
+
+    const staffLogin1 = await api('POST', '/api/auth/login', { body: { email: staffEmail, password: PASSWORD } });
+    assert.equal(staffLogin1.status, 200);
+    const staffToken = staffLogin1.body.data.token;
+
+    // Block the shop
+    const blocked = await api('PATCH', `/api/admin/users/${owner.id}`, {
+      token: adminToken,
+      body: { is_active: false, block_reason: 'To’lov kechikdi' },
+    });
+    assert.equal(blocked.status, 200);
+    assert.equal(blocked.body.data.is_active, false);
+    assert.equal(blocked.body.data.blocked_reason, 'To’lov kechikdi');
+
+    // Owner and staff cannot access API or log in while blocked
+    const ownerMe = await api('GET', '/api/auth/me', { token: ownerToken });
+    assert.equal(ownerMe.status, 401);
+    const staffMe = await api('GET', '/api/auth/me', { token: staffToken });
+    assert.equal(staffMe.status, 401);
+
+    const ownerLoginBlocked = await api('POST', '/api/auth/login', { body: { email, password: PASSWORD } });
+    assert.equal(ownerLoginBlocked.status, 403);
+    assert.equal(ownerLoginBlocked.body.error.code, 'ACCOUNT_DISABLED');
+
+    const staffLoginBlocked = await api('POST', '/api/auth/login', { body: { email: staffEmail, password: PASSWORD } });
+    assert.equal(staffLoginBlocked.status, 403);
+
+    // Filter blocked shops
+    const blockedList = await api('GET', '/api/admin/users?status=blocked', { token: adminToken });
+    assert.equal(blockedList.status, 200);
+    assert.ok(blockedList.body.data.some((u) => u.id === owner.id));
+
+    // Unblock the shop
+    const unblocked = await api('PATCH', `/api/admin/users/${owner.id}`, {
+      token: adminToken,
+      body: { is_active: true },
+    });
+    assert.equal(unblocked.status, 200);
+    assert.equal(unblocked.body.data.is_active, true);
+
+    const ownerLoginOk = await api('POST', '/api/auth/login', { body: { email, password: PASSWORD } });
+    assert.equal(ownerLoginOk.status, 200);
+
+    // Audit log filtering
+    const auditRes = await api('GET', '/api/admin/audit-log?action=user.block', { token: adminToken });
+    assert.equal(auditRes.status, 200);
+    assert.ok(auditRes.body.data.some((l) => l.target_id === owner.id && l.action === 'user.block'));
+  });
+
+  it('extends and switches shop plans and computes MRR from real paid subscriptions', async () => {
+    const { user } = await registerUser({ business_name: 'MRR Shop' });
+    // Simulate a confirmed real Click payment (3 months Pro for 132,000 UZS -> 44,000 MRR)
+    const nowIso = new Date().toISOString();
+    const expIso = new Date(Date.now() + 90 * 86_400_000).toISOString();
+    const userRow = db().users.find((u) => u.id === user.id);
+    userRow.plan = 'pro';
+    userRow.plan_expires_at = expIso;
+    db().payments.push({
+      id: randomUUID(),
+      order_no: 99991,
+      user_id: user.id,
+      plan: 'pro',
+      months: 3,
+      amount: '132000.00',
+      provider: 'click',
+      status: 'paid',
+      provider_txn_id: 'click-real-1',
+      created_at: nowIso,
+      paid_at: nowIso,
+    });
+
+    const ov = await api('GET', '/api/admin/overview', { token: adminToken });
+    assert.equal(ov.status, 200);
+    assert.ok(ov.body.data.shops.total >= 1);
+    assert.ok(ov.body.data.mrr.amount >= 44000);
+    assert.ok(ov.body.data.mrr.paying_shops >= 1);
+    assert.equal(ov.body.data.mrr.arr, ov.body.data.mrr.amount * 12);
+
+    // Extend same plan by 2 months -> keeps extending from current expiry
+    const ext = await api('POST', `/api/admin/users/${user.id}/plan`, {
+      token: adminToken,
+      body: { plan: 'pro', months: 2, note: 'Bonus 2 oy' },
+    });
+    assert.equal(ext.status, 200);
+    assert.ok(new Date(ext.body.data.plan_expires_at) > new Date(expIso));
+
+    // Downgrade to free -> clears expiry
+    const freeRes = await api('POST', `/api/admin/users/${user.id}/plan`, {
+      token: adminToken,
+      body: { plan: 'free' },
+    });
+    assert.equal(freeRes.status, 200);
+    assert.equal(freeRes.body.data.plan, 'free');
+    assert.equal(freeRes.body.data.plan_expires_at, null);
+  });
+
+  it('serves monitoring overview, manual uptime checks, and backup verify/restore', async () => {
+    const { user } = await registerUser({ business_name: 'Backup Shop' });
+
+    const mon = await api('GET', '/api/admin/monitoring', { token: adminToken });
+    assert.equal(mon.status, 200);
+    assert.equal(mon.body.data.status, 'ok');
+    assert.equal(typeof mon.body.data.uptime_percent, 'number');
+    assert.equal(mon.body.data.sentry.configured, false);
+
+    const check = await api('POST', '/api/admin/monitoring/check', { token: adminToken });
+    assert.equal(check.status, 200);
+    assert.equal(check.body.data.check.source, 'manual');
+
+    // Download JSON backup
+    const dl = await api('GET', '/api/admin/backups/download', { token: adminToken });
+    assert.equal(dl.status, 200);
+    const snapshot = dl.body;
+    assert.ok(Array.isArray(snapshot.collections.users));
+    const expectedUsers = snapshot.collections.users.length;
+
+    // Dry-run verify valid backup
+    const verifyOk = await api('POST', '/api/admin/backups/verify', { token: adminToken, body: snapshot });
+    assert.equal(verifyOk.status, 200);
+    assert.equal(verifyOk.body.data.ok, true);
+    assert.equal(verifyOk.body.data.collections.users, expectedUsers);
+
+    // Dry-run verify invalid backup
+    const verifyBad = await api('POST', '/api/admin/backups/verify', {
+      token: adminToken,
+      body: { collections: { users: [{ no_id: true }] } },
+    });
+    assert.equal(verifyBad.status, 200);
+    assert.equal(verifyBad.body.data.ok, false);
+    assert.ok(verifyBad.body.data.errors.length > 0);
+
+    // Mutate DB (remove the shop) and verify that restore brings it back
+    db().users = db().users.filter((u) => u.id !== user.id);
+    assert.equal(db().users.some((u) => u.id === user.id), false);
+
+    const restored = await api('POST', '/api/admin/backups/restore', { token: adminToken, body: snapshot });
+    assert.equal(restored.status, 200);
+    assert.equal(db().users.some((u) => u.id === user.id), true);
   });
 });

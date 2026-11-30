@@ -7,6 +7,7 @@ import routes from './routes/index.js';
 import { apiLimiter } from './middleware/rateLimiters.js';
 import { notFound } from './middleware/notFound.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { durableWrites } from './middleware/durableWrites.js';
 import { isAllowedOrigin } from './utils/cors.js';
 
 export function createApp() {
@@ -30,18 +31,27 @@ export function createApp() {
       credentials: true,
     }),
   );
-  // CSV imports carry many rows; every other route keeps the small body limit.
+  // CSV imports and JSON backup restore/verify payloads carry larger data; other routes stay at 1mb.
   const jsonDefault = express.json({ limit: '1mb' });
-  const jsonImport = express.json({ limit: '12mb' });
+  const jsonLarge = express.json({ limit: '12mb' });
   app.use((req, res, next) => {
-    const isImport = req.method === 'POST' && req.path.startsWith('/api/import/');
-    return (isImport ? jsonImport : jsonDefault)(req, res, next);
+    const isLarge =
+      req.method === 'POST' && (req.path.startsWith('/api/import/') || req.path.startsWith('/api/admin/backups/'));
+    // Payme must get a JSON-RPC "-32700 parse error" for broken JSON, not our usual 400.
+    if (req.path === '/api/payments/payme') {
+      return jsonDefault(req, res, (err) => {
+        if (err) req.jsonParseFailed = true;
+        next();
+      });
+    }
+    return (isLarge ? jsonLarge : jsonDefault)(req, res, next);
   });
 
   if (env.NODE_ENV !== 'test') {
     app.use(morgan(env.NODE_ENV === 'production' ? 'combined' : 'dev'));
   }
 
+  app.use(durableWrites());
   app.use('/api', apiLimiter, routes);
 
   app.use(notFound);

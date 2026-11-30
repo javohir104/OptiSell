@@ -1,5 +1,5 @@
 /** Shared stock helpers: find a product, change its stock and write the movement history. */
-import { db, insert, now, save } from '../db/store.js';
+import { db, insert, update } from '../db/store.js';
 import { AppError } from '../utils/AppError.js';
 import { sameText } from '../utils/list.js';
 import { onStockChange } from './telegram.service.js';
@@ -66,9 +66,7 @@ export function setStock(product, rawQuantity, type, { note = null, saleId = nul
   const change = q3(quantity - product.quantity);
   if (change === 0) return;
   const before = product.quantity;
-  product.quantity = quantity;
-  product.updated_at = now();
-  save('products');
+  update('products', product, { quantity });
   recordMovement({ userId: product.user_id, productId: product.id, type, change, after: quantity, saleId, note });
   onStockChange(product, before);
 }

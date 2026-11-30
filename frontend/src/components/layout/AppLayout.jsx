@@ -17,6 +17,7 @@ import Avatar from '../common/Avatar';
 import PlanCard from '../common/PlanBadge';
 import SupportCard from '../common/SupportCard';
 import OfflineBar from './OfflineBar';
+import PwaPrompts from './PwaPrompts';
 import ShopLocationGate from './ShopLocationGate';
 import { DemoBanner, OnboardingTour } from './Onboarding';
 import { PLAN_LABEL, hasFeature, isStaff, planFor } from '../../utils/plans';
@@ -267,6 +268,7 @@ export default function AppLayout({ fallback = null }) {
           </div>
         </header>
         <OfflineBar />
+        <PwaPrompts />
         <ShopLocationGate />
         <DemoBanner />
         <OnboardingTour />

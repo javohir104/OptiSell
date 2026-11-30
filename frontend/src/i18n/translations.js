@@ -109,6 +109,7 @@ const T = {
   'billing.st.paid': ['Paid', 'Оплачено', "To'langan"],
   'billing.st.pending': ['Pending', 'Ожидает', 'Kutilmoqda'],
   'billing.st.cancelled': ['Cancelled', 'Отменено', 'Bekor qilingan'],
+  'billing.st.refunded': ['Refunded', 'Возвращено', 'Qaytarilgan'],
   'billing.providerOff': ['This payment method is not available in demo mode', 'Этот способ недоступен в демо-режиме', "Bu to'lov usuli demo rejimda mavjud emas"],
   'billing.productLimit': ['Your {plan} plan allows up to {limit} products. Upgrade to add more.', 'Тариф {plan} позволяет до {limit} товаров. Улучшите тариф.', "{plan} tarifida {limit} tagacha mahsulot. Ko'proq qo'shish uchun tarifni oshiring."],
   'billing.limitReached': ['You have reached the limit of {n} products on your plan.', 'Достигнут лимит тарифа: {n} товаров.', "Tarifingiz bo'yicha {n} ta mahsulot limitiga yetdingiz."],

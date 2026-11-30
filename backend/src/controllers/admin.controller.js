@@ -1,4 +1,5 @@
 import * as stats from '../services/adminStats.service.js';
+import * as uptime from '../services/uptime.service.js';
 import { sendSuccess } from '../utils/response.js';
 
 export function me(req, res) {
@@ -34,6 +35,10 @@ export async function updateUser(req, res) {
   sendSuccess(res, await stats.updateUser(req.admin.id, req.valid.params.id, req.valid.body, req.ip));
 }
 
+export async function updateUserPlan(req, res) {
+  sendSuccess(res, await stats.updateUserPlan(req.admin.id, req.valid.params.id, req.valid.body, req.ip));
+}
+
 export async function listPayments(req, res) {
   const { items, meta } = await stats.listPayments(req.valid.query);
   sendSuccess(res, items, { meta });
@@ -42,4 +47,13 @@ export async function listPayments(req, res) {
 export async function auditLog(req, res) {
   const { items, meta } = await stats.listAuditLog(req.valid.query);
   sendSuccess(res, items, { meta });
+}
+
+export async function monitoring(req, res) {
+  sendSuccess(res, await uptime.getMonitoringOverview());
+}
+
+export async function monitoringCheck(req, res) {
+  const check = await uptime.runHealthCheck({ source: 'manual' });
+  sendSuccess(res, { check, overview: await uptime.getMonitoringOverview() });
 }

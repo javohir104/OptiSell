@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { ArrowDown, ArrowUp, ArrowUpDown, ImageOff, Minus, Package, Pencil, Plus, Search, Trash2, Barcode } from 'lucide-react';
 import { productsApi } from '../api/products.api';
@@ -61,7 +61,11 @@ function QuickStock({ product, onChanged }) {
     return { sold, added };
   }, [product.id]);
 
+  // Synchronous guard: a 2nd tap before the button re-renders as disabled must not start a 2nd request.
+  const inFlight = useRef(false);
   const change = async (delta) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     try {
       let updated;
@@ -75,7 +79,11 @@ function QuickStock({ product, onChanged }) {
       }
       onChanged(updated);
       today.setData((d) => (d ? { sold: d.sold + (delta < 0 ? 1 : 0), added: d.added + (delta > 0 ? 1 : 0) } : d));
-    } catch (e) { toast.error(getErrorMessage(e)); } finally { setBusy(false); }
+    } catch (e) {
+      // Unknown outcome of a quick sale: never resubmit automatically; the cashier checks first.
+      if (e?.ambiguous) toast.error(t('prod.quickSaleUnknown'), { duration: 10000 });
+      else toast.error(getErrorMessage(e));
+    } finally { inFlight.current = false; setBusy(false); }
   };
 
   return (

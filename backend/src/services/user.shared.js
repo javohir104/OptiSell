@@ -37,6 +37,7 @@ export function toPublicUser(row) {
     role: ROLES.includes(row.role) ? row.role : 'user',
     owner_id: isStaff(row) ? row.owner_id : null,
     shop_location: shopLocationOf(owner),
+    shop_slug: owner.shop_slug ?? null,
     telegram_connected: Boolean(row.telegram_chat_id),
     notify_daily_report: row.notify_daily_report !== false,
     notify_low_stock: row.notify_low_stock !== false,

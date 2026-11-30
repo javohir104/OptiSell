@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { authApi } from '../api/auth.api';
 import { tokenStorage, UNAUTHORIZED_EVENT } from '../api/axios';
+import { setSentryUser } from '../utils/sentry';
 
 const AuthContext = createContext(null);
 
@@ -41,6 +42,10 @@ export function AuthProvider({ children }) {
   const logout = useCallback(() => { tokenStorage.clear(); setUser(null); }, []);
   /** Re-read the user (e.g. after a payment changed the plan). */
   const refreshUser = useCallback(() => authApi.me().then((res) => { const u = res.user ?? res; setUser(u); return u; }), []);
+
+  useEffect(() => {
+    setSentryUser(user);
+  }, [user]);
 
   const value = useMemo(
     () => ({ user, booting, isAuthenticated: !!user, login, loginWithGoogle, acceptSession, register, logout, refreshUser, setUser }),
