@@ -5,11 +5,11 @@
   "type": "module",
   "description": "Telegram bot that opens OptiSell as a Mini App",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.9"
   },
   "scripts": {
-    "start": "node --env-file=.env bot.js",
-    "dev": "node --watch --env-file=.env bot.js",
+    "start": "node --env-file-if-exists=.env bot.js",
+    "dev": "node --watch --env-file-if-exists=.env bot.js",
     "local": "node local.js"
   }
 }
