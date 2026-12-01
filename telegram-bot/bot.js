@@ -310,6 +310,14 @@ const stop = () => { running = false; console.log('\nBot stopped.'); process.exi
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
 
+// Render "Web Service" kills a process that never opens $PORT. When PORT is set, answer a tiny
+// health check so the bot stays up there (a Background Worker sets no PORT and skips this).
+if (process.env.PORT) {
+  const { createServer } = await import('node:http');
+  createServer((_req, res) => { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('ok'); })
+    .listen(Number(process.env.PORT), '0.0.0.0', () => console.log(`   Health check on :${process.env.PORT}`));
+}
+
 const me = await call('getMe');
 await call('deleteWebhook', { drop_pending_updates: false });
 await setupProfile();
